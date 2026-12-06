@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ASR_MODELS, DEFAULT_ASR_MODEL, getAsrModel } from "@/lib/asr-models";
+import { ASR_MODELS, DEFAULT_ASR_MODEL, getAsrModel, savedModelId } from "@/lib/asr-models";
 
 const performanceColors = {
   Lightest: "text-green-600 bg-green-600/10",
@@ -138,9 +138,9 @@ export function SettingsDialog() {
         );
       }
 
-      // Old saves used stt.whisperModel; unknown or removed ids fall back to the default model
+      // Migrate old saves (stt.whisperModel); unknown ids fall back to the default model
       const { whisperModel, ...stt } = currentSettings.stt;
-      currentSettings.stt = { ...stt, model: getAsrModel(stt.model ?? whisperModel).id };
+      currentSettings.stt = { ...stt, model: savedModelId(currentSettings.stt) };
 
       // 3. Adjust settings if WebGPU is not supported and current is 'local'
       if (!gpuSupported && currentSettings.llm.type === "local") {

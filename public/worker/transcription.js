@@ -186,7 +186,8 @@ async function processAudioQueue() {
 async function load({ modelName, enableDiarization } = null) {
   try {
     const [asr] =
-      await AutomaticSpeechRecognitionPipeline.loadModel(x => self.postMessage(x), modelName)
+      // pipeline() emits its own 'ready'; only ours (after warmup) may tell the app to start sending audio
+      await AutomaticSpeechRecognitionPipeline.loadModel(x => x.status !== 'ready' && self.postMessage(x), modelName)
 
     // 1 s of silence compiles the WebGPU shaders before real audio arrives
     await asr(new Float32Array(16000), { max_new_tokens: 1 });

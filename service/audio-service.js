@@ -21,6 +21,8 @@ export class AudioService {
       const audioContext = new (window.AudioContext || window.webkitAudioContext)({
         sampleRate: 16000,
       });
+      // stopAllStreams closes it; vad-web only closes contexts it created itself
+      this.audioContext = audioContext;
 
       let stream = await this.getMicStream();
 
@@ -34,7 +36,8 @@ export class AudioService {
         getStream: async () => stream,
         pauseStream: async () => {},
         resumeStream: async () => stream,
-        startOnLoad: false,
+        // start inside MicVAD.new so start-up failures (no screen audio, worklet load) reject here, not unhandled
+        startOnLoad: true,
         audioContext,
         // pinned to installed versions; bump together with vad-web
         baseAssetPath: "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/",

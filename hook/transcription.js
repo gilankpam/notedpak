@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { AudioService } from '../service/audio-service';
 import { TranscriptionService } from '../service/transcription';
+import { savedModelId } from '../lib/asr-models';
 
 export const useTranscription = () => {
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -82,7 +83,7 @@ export const useTranscription = () => {
       const sttSettings = settings.stt || {};
       
       const loaded = await handleLoadModel(
-        sttSettings.model,
+        savedModelId(sttSettings),
         sttSettings.enableDiarization
       );
 
