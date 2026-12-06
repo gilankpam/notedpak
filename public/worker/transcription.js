@@ -1,107 +1,49 @@
 import {
-  AutoTokenizer,
+  pipeline,
   AutoProcessor,
   AutoModel,
-  WhisperForConditionalGeneration,
   TextStreamer,
   cos_sim,
   env
 } from "@huggingface/transformers";
+import { getAsrModel, maxNewTokens } from "../../lib/asr-models.js";
 
-const MAX_NEW_TOKENS = 512;
 env.allowLocalModels = false;
 
-const whisperModelOptions = {
-  whisper_base_f32: {
-    model_id: 'onnx-community/whisper-base',
-    params: {
-      dtype: {
-        encoder_model: "fp32",
-        decoder_model_merged: "fp32",
-      },
-    }
-  },
-  whisper_base_q4: {
-    model_id: 'onnx-community/whisper-base',
-    params: {
-      dtype: {
-        encoder_model: "q4",
-        decoder_model_merged: "q4",
-      },
-    }
-  },
-  whisper_small_q4: {
-    model_id: 'onnx-community/whisper-small',
-    params: {
-      dtype: {
-        encoder_model: "q4",
-        decoder_model_merged: "q4",
-      },
-    }
-  },
-  whisper_distil_small: {
-    model_id: 'distil-whisper/distil-small.en',
-    params: {}
-  },
-  whisper_distil_medium: {
-    model_id: 'distil-whisper/distil-medium.en',
-    params: {}
-  }
-}
-
+// Holds the one loaded speech-recognition pipeline; any model in lib/asr-models.js works.
 class AutomaticSpeechRecognitionPipeline {
-  static model_id = null;
-  static tokenizer = null;
-  static processor = null;
-  static model = null;
-  static currentModel = null;
-  static defaultModel = whisperModelOptions.whisper_base_q4;
+  static asr = null;
+  static entry = null;
 
   static getInstance() {
-    if (!this.tokenizer || !this.processor || !this.model) {
+    if (!this.asr) {
       throw new Error('Model is not loaded')
     }
-
-    return [this.tokenizer, this.processor, this.model];
+    return [this.asr, this.entry];
   }
 
-  static async loadModel(progress_callback, modelName) {
-    if (this.model && this.tokenizer && this.processor && modelName === this.currentModel) {
-      return [this.tokenizer, this.processor, this.model];
+  static async loadModel(progress_callback, modelId) {
+    const entry = getAsrModel(modelId);
+    if (this.asr && this.entry.id === entry.id) {
+      return [this.asr, this.entry];
     }
-    let selectedModelConfig = this.defaultModel
-    if (modelName) {
-      selectedModelConfig = whisperModelOptions[modelName]
-    }
-    this.currentModel = selectedModelConfig.name;
-
-    const model_id = selectedModelConfig.model_id;
-
-    this.tokenizer = await AutoTokenizer.from_pretrained(model_id, {
+    await this.unloadModel();
+    this.asr = await pipeline('automatic-speech-recognition', entry.repo, {
+      dtype: entry.dtype,
+      device: "webgpu",
       progress_callback,
     });
-    this.processor = await AutoProcessor.from_pretrained(model_id, {
-      progress_callback,
-    });
-    this.model = await WhisperForConditionalGeneration.from_pretrained(
-      model_id,
-      {
-        ...selectedModelConfig.params,
-        device: "webgpu",
-        progress_callback,
-      }
-    );
-    this.currentModel = modelName;
-    return [this.tokenizer, this.processor, this.model];
+    this.entry = entry;
+    return [this.asr, this.entry];
   }
 
   static async unloadModel() {
-    this.tokenizer = null;
-    this.processor = null;
-    if (this.model) {
-      await this.model.dispose();
+    const asr = this.asr;
+    this.asr = null;
+    this.entry = null;
+    if (asr) {
+      await asr.dispose();
     }
-    this.model = null;
   }
 }
 
@@ -208,8 +150,7 @@ async function processAudioQueue() {
       speaker_id = getSpeakerId(embeddings.data);
     }
 
-    const [tokenizer, processor, model] =
-      AutomaticSpeechRecognitionPipeline.getInstance();
+    const [asr, entry] = AutomaticSpeechRecognitionPipeline.getInstance();
 
     const callback_function = (output) => {
       self.postMessage({
@@ -219,19 +160,17 @@ async function processAudioQueue() {
       });
     };
 
-    const streamer = new TextStreamer(tokenizer, {
+    const streamer = new TextStreamer(asr.tokenizer, {
       skip_prompt: true,
       skip_special_tokens: true,
       callback_function,
     });
 
-    const inputs = await processor(audio, { sampling_rate: 16000 });
-
-    await model.generate({
-      ...inputs,
-      max_new_tokens: MAX_NEW_TOKENS,
-      language: AutomaticSpeechRecognitionPipeline.currentModel.includes('distil') ? undefined : language || "en",
-      streamer
+    await asr(audio, {
+      // English-only models error when given a language
+      language: entry.multilingual ? language || "en" : undefined,
+      max_new_tokens: maxNewTokens(audio.length),
+      streamer,
     });
   } catch (error) {
     self.postMessage({ status: "error", error: error.message, stack: error.stack });
@@ -246,16 +185,12 @@ async function processAudioQueue() {
 
 async function load({ modelName, enableDiarization } = null) {
   try {
-    const [, processor, model] = 
-      await AutomaticSpeechRecognitionPipeline.loadModel(x => self.postMessage(x), modelName)
+    const [asr] =
+      // pipeline() emits its own 'ready'; only ours (after warmup) may tell the app to start sending audio
+      await AutomaticSpeechRecognitionPipeline.loadModel(x => x.status !== 'ready' && self.postMessage(x), modelName)
 
-    const dummyAudio = new Float32Array(16000 * 1); // 1 second of silence for warmup
-    const dummyProcessed = await processor(dummyAudio, { sampling_rate: 16000 });
-
-    await model.generate({
-      input_features: dummyProcessed.input_features, // Use processed dummy audio
-      max_new_tokens: 1, // Generate only one token for warmup
-    });
+    // 1 s of silence compiles the WebGPU shaders before real audio arrives
+    await asr(new Float32Array(16000), { max_new_tokens: 1 });
 
     if (enableDiarization) {
       useDiarization = enableDiarization;

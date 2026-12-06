@@ -116,7 +116,7 @@ export default function Page() {
                 value={meetingTitle}
                 onChange={(e) => setMeetingTitle(e.target.value)}
                 placeholder="Enter meeting title (e.g., Weekly Team Standup)"
-                className="w-full px-4 py-3 text-lg border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-4 py-3 text-lg border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
             </div>
 
@@ -301,7 +301,7 @@ export default function Page() {
                 value={editableTranscription}
                 onChange={(e) => setEditableTranscription(e.target.value)}
                 placeholder="Transcription will appear here as you speak..."
-                className="w-full h-full resize-none border-none outline-none bg-transparent text-gray-900 dark:text-gray-100 text-sm leading-relaxed"
+                className="w-full h-full resize-none border-none outline-hidden bg-transparent text-gray-900 dark:text-gray-100 text-sm leading-relaxed"
               />
             </div>
           </div>
@@ -388,7 +388,7 @@ export default function Page() {
                 // Display area for summary text (streaming or complete) or placeholder
                 <>
                   <div
-                    className="flex-grow text-gray-900 dark:text-gray-100 text-sm leading-relaxed prose dark:prose-invert" // Added prose classes for markdown styling
+                    className="grow text-gray-900 dark:text-gray-100 text-sm leading-relaxed prose dark:prose-invert" // Added prose classes for markdown styling
                   >
                     {summaryText ? (
                       <ReactMarkdown>{summaryText}</ReactMarkdown>

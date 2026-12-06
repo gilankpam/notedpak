@@ -21,6 +21,8 @@ export class AudioService {
       const audioContext = new (window.AudioContext || window.webkitAudioContext)({
         sampleRate: 16000,
       });
+      // stopAllStreams closes it; vad-web only closes contexts it created itself
+      this.audioContext = audioContext;
 
       let stream = await this.getMicStream();
 
@@ -30,13 +32,22 @@ export class AudioService {
       }
 
       this.vad = await MicVAD.new({
-        stream,
+        // keep the mixed mic+screen stream alive across pause (defaults stop tracks and re-request mic only)
+        getStream: async () => stream,
+        pauseStream: async () => {},
+        resumeStream: async () => stream,
+        // start inside MicVAD.new so start-up failures (no screen audio, worklet load) reject here, not unhandled
+        startOnLoad: true,
         audioContext,
+        // pinned to installed versions; bump together with vad-web
+        baseAssetPath: "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/",
+        onnxWASMBasePath: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/",
         positiveSpeechThreshold: 0.7,
         negativeSpeechThreshold: 0.7 - 0.15,
-        minSpeechFrames: 3,
-        preSpeechPadFrames: 1,
-        redemptionFrames: 2,
+        // legacy model frames are 96 ms: 3 / 1 / 2 frames as before
+        minSpeechMs: 288,
+        preSpeechPadMs: 96,
+        redemptionMs: 192,
         onSpeechStart,
         onSpeechEnd
       });

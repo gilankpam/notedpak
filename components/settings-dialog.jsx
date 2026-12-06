@@ -23,6 +23,14 @@ import {
 } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ASR_MODELS, DEFAULT_ASR_MODEL, getAsrModel, savedModelId } from "@/lib/asr-models";
+
+const performanceColors = {
+  Lightest: "text-green-600 bg-green-600/10",
+  Light: "text-blue-600 bg-blue-600/10",
+  Heavy: "text-orange-600 bg-orange-600/10",
+  Heaviest: "text-red-600 bg-red-600/10",
+};
 
 export function SettingsDialog() {
   const [open, setOpen] = useState(false);
@@ -30,49 +38,9 @@ export function SettingsDialog() {
   const [isWebGPUCheckComplete, setIsWebGPUCheckComplete] = useState(false);
   const [webGPUCheckMessage, setWebGPUCheckMessage] = useState("");
 
-  // Define whisperModels based on whisperModelOptions from transcription.worker.js
-  // Using 'modelSlug' as the value for selection.
-  const whisperModels = [
-    {
-      value: "whisper_base_q4",
-      name: "Whisper Base q4",
-      performance: "Lightest",
-      size: "143 MB",
-      performanceColor: "text-green-600 dark:text-green-400",
-    },
-    {
-      value: "whisper_base_f32",
-      name: "Whisper Base f32",
-      performance: "Light",
-      size: "291 MB",
-      performanceColor: "text-blue-600 dark:text-blue-400",
-    },
-    {
-      value: "whisper_distil_small",
-      name: "Whisper Distil Small",
-      performance: "Heavy",
-      size: "665 MB",
-      performanceColor: "text-orange-600 dark:text-orange-400",
-    },
-    {
-      value: "whisper_small_q4",
-      name: "Whisper Small q4",
-      performance: "Heaviest",
-      size: "295 MB",
-      performanceColor: "text-red-600 dark:text-red-400",
-    },
-    {
-      value: "whisper_distil_medium",
-      name: "Whisper Distil Medium",
-      performance: "Heavy",
-      size: "1.6 GB",
-      performanceColor: "text-orange-600 dark:text-orange-400",
-    },
-  ];
-
   const initialSettings = {
     stt: {
-      whisperModel: whisperModels[0].value, // Default to the first model's slug
+      model: DEFAULT_ASR_MODEL,
       enableDiarization: false,
     },
     llm: {
@@ -170,6 +138,10 @@ export function SettingsDialog() {
         );
       }
 
+      // Migrate old saves (stt.whisperModel); unknown ids fall back to the default model
+      const { whisperModel, ...stt } = currentSettings.stt;
+      currentSettings.stt = { ...stt, model: savedModelId(currentSettings.stt) };
+
       // 3. Adjust settings if WebGPU is not supported and current is 'local'
       if (!gpuSupported && currentSettings.llm.type === "local") {
         currentSettings.llm.type = "openai"; // Default to OpenAI if local is chosen but not supported
@@ -189,8 +161,6 @@ export function SettingsDialog() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, memoizedInitialSettings]); // memoizedInitialSettings is stable
-
-  // const whisperModels array is now defined above initialSettings
 
   const localModels = [
     { value: "qwen3-0.6b", label: "Qwen3 0.6B" },
@@ -280,27 +250,23 @@ export function SettingsDialog() {
 
           <TabsContent value="stt" className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="whisper-model">Whisper Model</Label>
+              <Label htmlFor="asr-model">Speech Recognition Model</Label>
               <Select
-                value={settings.stt.whisperModel}
-                onValueChange={(value) =>
-                  updateSTTSettings("whisperModel", value)
-                }
+                value={settings.stt.model}
+                onValueChange={(value) => updateSTTSettings("model", value)}
               >
-                <SelectTrigger id="whisper-model">
-                  <SelectValue placeholder="Select a Whisper model">
-                    {settings.stt.whisperModel &&
+                <SelectTrigger id="asr-model">
+                  <SelectValue placeholder="Select a model">
+                    {settings.stt.model &&
                       (() => {
-                        const selectedModel = whisperModels.find(
-                          (m) => m.value === settings.stt.whisperModel,
-                        );
-                        return selectedModel ? (
+                        const selectedModel = getAsrModel(settings.stt.model);
+                        return (
                           <div className="flex items-center gap-2">
                             <span className="font-medium">
-                              {selectedModel.name}
+                              {selectedModel.label}
                             </span>
                             <span
-                              className={`text-xs font-semibold px-2 py-0.5 rounded-full bg-opacity-10 ${selectedModel.performanceColor} ${selectedModel.performanceColor.replace("text-", "bg-")}`}
+                              className={`text-xs font-semibold px-2 py-0.5 rounded-full ${performanceColors[selectedModel.performance]}`}
                             >
                               {selectedModel.performance}
                             </span>
@@ -308,28 +274,33 @@ export function SettingsDialog() {
                               {selectedModel.size}
                             </span>
                           </div>
-                        ) : null;
+                        );
                       })()}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {whisperModels.map((model) => (
+                  {ASR_MODELS.map((model) => (
                     <SelectItem
-                      key={model.value}
-                      value={model.value}
+                      key={model.id}
+                      value={model.id}
                       className="py-3"
                     >
                       <div className="flex flex-col gap-1">
-                        <div className="font-medium text-sm">{model.name}</div>
+                        <div className="font-medium text-sm">{model.label}</div>
                         <div className="flex items-center gap-2 text-xs">
                           <span
-                            className={`font-semibold px-2 py-0.5 rounded-full bg-opacity-10 ${model.performanceColor} ${model.performanceColor.replace("text-", "bg-")}`}
+                            className={`font-semibold px-2 py-0.5 rounded-full ${performanceColors[model.performance]}`}
                           >
                             {model.performance}
                           </span>
                           <span className="text-muted-foreground">
                             {model.size}
                           </span>
+                          {!model.multilingual && (
+                            <span className="text-muted-foreground">
+                              · English only
+                            </span>
+                          )}
                         </div>
                       </div>
                     </SelectItem>

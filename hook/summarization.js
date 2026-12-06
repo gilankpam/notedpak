@@ -103,7 +103,7 @@ export const useSummarization = () => {
     const storedSettings = localStorage.getItem('notedPakSettings');
     let settings = null;
     const defaultSettings = {
-        stt: { whisperModel: 'whisper_base_f32' },
+        stt: { model: 'moonshine_base' },
         llm: {
             type: 'local',
             localModel: 'llama-3.1-8b',
