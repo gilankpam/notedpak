@@ -58,6 +58,7 @@ export class AudioService {
         minSpeechMs: 288,
         preSpeechPadMs: 96,
         redemptionMs: 192,
+        submitUserSpeechOnPause: true, // pause/stop hand over the speech in progress instead of dropping it
         onSpeechStart,
         onSpeechEnd
       });
@@ -156,8 +157,9 @@ export class AudioService {
     return enabled;
   }
 
+  // resolves after any speech in progress has reached onSpeechEnd
   pauseVAD() {
-    if (this.vad) this.vad.pause();
+    return this.vad?.pause();
   }
 
   resumeVAD() {

@@ -58,7 +58,7 @@ function Line({ time, speaker, timeClass, textClass, children }) {
   );
 }
 
-export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, onPause, onResume, onToggleMic, onStop }) {
+export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, onPause, onResume, onToggleMic, onStop, onRetry }) {
   const { paused, muted, micOnly, pendingText } = live;
   const lines = meeting.lines;
   const title = meeting.title || "Untitled meeting";
@@ -87,6 +87,9 @@ export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, o
   const loading = model.state === "loading" && lines.length === 0;
   const pauseLabel = paused ? "Resume" : "Pause";
   const togglePause = paused ? onResume : onPause;
+  const stop = () => {
+    if (model.state !== "error" || confirm("The speech model didn't load, so nothing has been transcribed yet. Stop anyway?")) onStop();
+  };
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -129,7 +132,12 @@ export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, o
       <div ref={scroller} onScroll={onScroll} className="flex-1 overflow-y-auto px-5 py-5 md:px-8 md:pt-7 md:pb-[140px]">
         <div className="mx-auto flex max-w-[760px] flex-col gap-[18px] text-[15px] leading-[1.6] md:gap-[22px] md:text-[15.5px] md:leading-[1.65]">
           {model.error && (
-            <p role="alert" className="text-sm text-destructive">{model.error}</p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <p role="alert" className="text-sm text-destructive">{model.error}</p>
+              {model.state === "error" && (
+                <button type="button" onClick={onRetry} className="flex min-h-11 items-center text-[13px] font-medium text-link hover:text-link-hover md:min-h-0">Retry</button>
+              )}
+            </div>
           )}
           {loading && (
             <p className="font-mono text-[13px] text-link" role="status">
@@ -169,7 +177,7 @@ export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, o
             {muted ? "Unmute mic" : "Mute mic"}
           </Button>
           <span className="mx-1 h-7 w-px bg-input" aria-hidden="true" />
-          <Button onClick={onStop} className="h-12 gap-2.5 rounded-xl px-5 font-semibold hover:bg-primary-hover">
+          <Button onClick={stop} className="h-12 gap-2.5 rounded-xl px-5 font-semibold hover:bg-primary-hover">
             <StopSquare />
             Stop &amp; write notes
           </Button>
@@ -190,7 +198,7 @@ export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, o
           >
             <MicIcon muted={muted} className="size-[19px]" />
           </Button>
-          <Button onClick={onStop} className="h-14 flex-1 gap-2.5 rounded-2xl text-[15px] font-semibold hover:bg-primary-hover">
+          <Button onClick={stop} className="h-14 flex-1 gap-2.5 rounded-2xl text-[15px] font-semibold hover:bg-primary-hover">
             <StopSquare />
             Stop &amp; write notes
           </Button>

@@ -43,7 +43,7 @@ export function useMeetings() {
     (async () => {
       try {
         const list = await listMeetings();
-        const held = ((await navigator.locks?.query())?.held ?? []).map((l) => l.name);
+        const held = ((await navigator.locks?.query().catch(() => null))?.held ?? []).map((l) => l.name);
         const drop = (id) => { const st = readStash(); delete st[id]; writeStash(st); };
         for (const m of Object.values(readStash())) {
           const i = list.findIndex((x) => x.id === m.id);
@@ -95,6 +95,9 @@ export function useMeetings() {
     timers.current.delete(id);
     byId.current.delete(id);
     publish();
+    const st = readStash(); // or the next load restores it from a stale stash
+    delete st[id];
+    writeStash(st);
     return track(deleteMeeting(id));
   }, []);
 

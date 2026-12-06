@@ -245,9 +245,9 @@ export function ReviewScreen({ meeting, finishing, writing, queued, notesError, 
           )}
 
           {!editing && !elsewhere && hasLines && (
-            writing === "writing" ? (
+            writing ? (
               <div className="flex items-center gap-4">
-                <span role="status" className="text-[12.5px] text-muted-foreground">Writing…</span>
+                {writing === "writing" && <span role="status" className="text-[12.5px] text-muted-foreground">Writing…</span>}
                 <button type="button" onClick={onCancelNotes} className={textBtn}>Cancel</button>
               </div>
             ) : busy ? null : notesError ? (

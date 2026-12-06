@@ -138,6 +138,7 @@ export default function App() {
           onResume={recorder.resume}
           onToggleMic={recorder.toggleMic}
           onStop={recorder.stop}
+          onRetry={recorder.retry}
         />
       );
     } else {

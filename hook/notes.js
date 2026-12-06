@@ -21,6 +21,11 @@ export function useNotes(meetings) {
     const j = job.current;
     job.current = null;
     setWriting(null);
+    if (j?.local) {
+      // free the GPU for the next recording; the next run reloads from the browser cache
+      worker.current?.terminate();
+      worker.current = null;
+    }
     if (j) setNotes(j.meetingId, () => patch); // immediate write
     return j;
   };

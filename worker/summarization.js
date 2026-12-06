@@ -70,6 +70,7 @@ class SummarizationPipeline {
 
   static async getInstance(progress_callback = null, model_id) {
     // Check for WebGPU availability before attempting to load the local model
+    let dtype = "q4f16";
     if (typeof navigator !== 'undefined' && navigator.gpu) {
       try {
         const adapter = await navigator.gpu.requestAdapter();
@@ -78,6 +79,7 @@ class SummarizationPipeline {
           self.postMessage({ status: "error", type: "webgpu_unavailable", data: errorMsg });
           throw new Error(errorMsg);
         }
+        if (!adapter.features.has("shader-f16")) dtype = "q4"; // q4f16 needs f16 shaders; without them ORT fails (e.g. on Gather)
       } catch (e) {
         const errorMsg = `Error requesting WebGPU adapter: ${e.message}. Local model disabled.`;
         self.postMessage({ status: "error", type: "webgpu_unavailable", data: errorMsg });
@@ -103,7 +105,7 @@ class SummarizationPipeline {
 
     if (!this.model) {
       this.model = await AutoModelForCausalLM.from_pretrained(model_id, {
-        dtype: "q4f16", // Using quantization for better performance
+        dtype,
         device: "webgpu", // This will now only be attempted if WebGPU is available
         progress_callback,
       });

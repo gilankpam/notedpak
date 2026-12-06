@@ -26,7 +26,7 @@ export function useRecorder(meetings) {
   });
   const setM = (patch) => setModel((modelRef.current = { ...modelRef.current, ...patch }));
 
-  // the live recording: { id, assembler, base, since, paused, muted, finishing, unlock }
+  // the live recording: { id, stt, diarize, assembler, base, since, paused, muted, finishing, unlock }
   const rec = useRef(null);
   const starting = useRef(false);
   const [live, setLive] = useState(null);
@@ -66,6 +66,7 @@ export function useRecorder(meetings) {
     const r = rec.current;
     if (!r || r.finishing) return;
     r.finishing = true;
+    await audio.pauseVAD()?.catch(() => {}); // sends the sentence in progress before the drain
     audio.stopAllStreams();
     r.base = elapsed(r);
     r.since = null;
@@ -84,7 +85,7 @@ export function useRecorder(meetings) {
     if (rec.current || starting.current) return { error: "Already recording" };
     starting.current = true;
     const settings = loadSettings();
-    const r = { diarize: settings.stt.enableDiarization, id: null, assembler: createSegmentAssembler(), base: 0, since: null, paused: false, muted: false, finishing: false };
+    const r = { stt: settings.stt, diarize: settings.stt.enableDiarization, id: null, assembler: createSegmentAssembler(), base: 0, since: null, paused: false, muted: false, finishing: false };
     try {
       load(settings.stt); // joins a running preload; must be called before setupVAD so send() has a worker
       svc.onSegment = (u) => {
@@ -97,7 +98,7 @@ export function useRecorder(meetings) {
         show(r);
       };
       const res = await audio.setupVAD(() => {}, (pcm) => {
-        if (rec.current !== r || r.since == null) return;
+        if (rec.current !== r) return;
         r.assembler.sent(Math.max(0, elapsed(r) - pcm.length / 16));
         svc.send(pcm);
       });
@@ -150,6 +151,9 @@ export function useRecorder(meetings) {
     show(r);
   }, []);
 
+  // a failed load keeps the queued speech in the worker, so a retry still transcribes it
+  const retry = useCallback(() => rec.current && load(rec.current.stt), []);
+
   // frees the GPU for local notes; a no-op while recording
   const release = useCallback(() => {
     if (rec.current || starting.current || modelRef.current.key == null) return; // key is null once disposed
@@ -158,5 +162,5 @@ export function useRecorder(meetings) {
   }, []);
 
   const { key, ...publicModel } = model;
-  return { model: publicModel, preload, release, live, elapsedMs, start, pause, resume, toggleMic, stop };
+  return { model: publicModel, preload, release, live, elapsedMs, start, pause, resume, toggleMic, stop, retry };
 }
