@@ -29,11 +29,11 @@ export class TranscriptionService {
         case 'update':
           // passed through unchanged: tokens carry their leading spaces; the assembler trims the line
           if (typeof output === 'string' && output !== '') {
-            this.onSegment?.({ type: 'chunk', text: output, speaker: speaker_id });
+            this.onSegment?.({ type: 'chunk', text: output });
           }
           break;
         case 'segment_end':
-          this.onSegment?.({ type: 'end' });
+          this.onSegment?.({ type: 'end', speaker: speaker_id ?? null });
           break;
         case 'drained':
           this._resolveDrains();
@@ -93,8 +93,8 @@ export class TranscriptionService {
     return this.loadPromise;
   }
 
-  send(audio) {
-    this.worker.postMessage({ type: 'generate', data: { audio, language: 'en' } }, [audio.buffer]);
+  send(audio, source = 'other') {
+    this.worker.postMessage({ type: 'generate', data: { audio, language: 'en', source } }, [audio.buffer]);
   }
 
   drain() {
