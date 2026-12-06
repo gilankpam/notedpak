@@ -113,7 +113,7 @@ export function SettingsScreen({ onDone }) {
                   <span className="rounded-full bg-badge px-2 py-0.5 text-[11.5px] font-semibold text-badge-foreground">Experimental</span>
                 </span>
                 <span className="text-[13px] leading-normal text-subtle">
-                  Tells voices apart as “Speaker 1”, “Speaker 2”. Uses much more processing and can mix speakers up.
+                  Tells voices apart as “Speaker 1”, “Speaker 2”; your own mic is “You” when you share a tab. Uses much more processing and can mix speakers up.
                 </span>
               </span>
             </label>

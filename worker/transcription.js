@@ -130,7 +130,6 @@ async function processAudioQueue() {
   self.postMessage({ status: "start" });
 
   try {
-
     if (useDiarization) {
       if (source === "you") {
         speaker_id = "you";
@@ -188,6 +187,9 @@ const onLoadFail = (e) => { throw new Error(loadErrorMessage(e, navigator.onLine
 async function load({ modelName, enableDiarization, loadId } = null) {
   modelReady = false;
   const myEpoch = epoch;
+  // set up front: a failed load is retried without unload(), so stale state would leak
+  useDiarization = !!enableDiarization;
+  grouper = enableDiarization ? createSpeakerGrouper({ threshold: SPEAKER_THRESHOLD }) : null;
   try {
     const [asr] =
       // pipeline() emits its own 'ready'; only ours (after warmup) may tell the app to start sending audio
@@ -197,8 +199,6 @@ async function load({ modelName, enableDiarization, loadId } = null) {
     await asr(new Float32Array(16000), { max_new_tokens: 1 });
 
     if (enableDiarization) {
-      useDiarization = enableDiarization;
-      grouper = createSpeakerGrouper({ threshold: SPEAKER_THRESHOLD });
       // Load speaker verification
       const [verificationProcessor, verificationModel] = await SpeakerVerificationPipeline.getInstance(x => self.postMessage(x)).catch(onLoadFail); 
       const verificationInputs = await verificationProcessor(new Float32Array(16000 * 1));

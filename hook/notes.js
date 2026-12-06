@@ -50,7 +50,6 @@ export function useNotes(meetings) {
       if (due) j.savedAt = Date.now();
       setNotes(j.meetingId, (n) => ({ markdown: n.markdown + output }), { debounceMs: due ? 0 : SAVE_EVERY_MS });
     } else if (status === "summarizing_complete") finish({ complete: true });
-    else if (status === "summarization_interrupted") finish({ complete: false });
     else if (status === "error") {
       const { meetingId } = finish({ complete: false });
       setError({ meetingId, message: String(data) });

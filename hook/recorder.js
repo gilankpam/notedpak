@@ -127,7 +127,7 @@ export function useRecorder(meetings) {
   const pause = useCallback(() => {
     const r = rec.current;
     if (!r || r.paused || r.finishing) return;
-    audio.pauseVAD();
+    audio.pauseVAD()?.catch(() => {});
     r.base = elapsed(r);
     r.since = null;
     r.paused = true;
