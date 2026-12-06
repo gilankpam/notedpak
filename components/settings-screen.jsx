@@ -37,7 +37,7 @@ const Section = ({ id, title, intro, children }) => (
   </section>
 );
 
-export function SettingsScreen({ onDone }) {
+export function SettingsScreen({ voices, onDone }) {
   const [s, setS] = useState(loadSettings);
   const [gpu, setGpu] = useState(null);
   useEffect(() => {
@@ -140,10 +140,26 @@ export function SettingsScreen({ onDone }) {
                   <span className="rounded-full bg-badge px-2 py-0.5 text-[11.5px] font-semibold text-badge-foreground">Experimental</span>
                 </span>
                 <span className="text-[13px] leading-normal text-subtle">
-                  Tells voices apart as “Speaker 1”, “Speaker 2”; your own mic is “You” when you share a tab. Uses much more processing and can mix speakers up.
+                  Tells voices apart as “Speaker 1”, “Speaker 2”; your own mic is “You” when you share a tab. Click a speaker to name them; named voices are remembered on this device. Uses much more processing and can mix speakers up.
                 </span>
               </span>
             </label>
+
+            {voices.voices.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <span className={fieldLabel}>Saved voices</span>
+                <ul className="flex flex-col overflow-hidden rounded-[14px] border border-border">
+                  {voices.voices.map((v) => (
+                    <li key={v.id} className="flex items-center justify-between gap-2 border-b border-border py-1.5 pr-2 pl-[18px] last:border-b-0">
+                      <span>{v.name}</span>
+                      <Button type="button" variant="ghost" size="sm" aria-label={`Delete voice ${v.name}`} onClick={() => voices.remove(v.id)}>
+                        Delete
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </Section>
 
           <Section id="t-llm" title="Notes" intro="Choose what writes your meeting notes from the transcript.">

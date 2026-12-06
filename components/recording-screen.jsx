@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { formatClock, speakerLabel, speakerColor, speakerCount } from "@/lib/meeting.js";
+import { formatClock, speakerColor, speakerCount } from "@/lib/meeting.js";
+import { SpeakerName } from "@/components/speaker-name";
 
 const BAR_DELAYS = ["[animation-delay:-.2s]!", "[animation-delay:-.6s]!", "[animation-delay:-.1s]!", "[animation-delay:-.8s]!", "[animation-delay:-.4s]!"];
 
@@ -39,9 +40,15 @@ function Status({ paused, children }) {
   );
 }
 
-function Line({ time, speaker, timeClass, textClass, children }) {
+function Line({ time, speaker, speakers, names, onNameSpeaker, timeClass, textClass, children }) {
   const name = speaker != null && (
-    <span className={cn("font-semibold", speakerColor(speaker))}>{speakerLabel(speaker)}</span>
+    <SpeakerName
+      speaker={speaker}
+      speakers={speakers}
+      names={names}
+      onName={(n) => onNameSpeaker(speaker, n)}
+      className={cn("font-semibold", speakerColor(speaker))}
+    />
   );
   return (
     <div className="flex flex-col gap-0.5 md:grid md:grid-cols-[64px_1fr] md:gap-4">
@@ -57,7 +64,7 @@ function Line({ time, speaker, timeClass, textClass, children }) {
   );
 }
 
-export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, onPause, onResume, onToggleMic, onStop, onRetry }) {
+export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, names, onNameSpeaker, onPause, onResume, onToggleMic, onStop, onRetry }) {
   const { paused, muted, micOnly, pendingText } = live;
   const lines = meeting.lines;
   const title = meeting.title || "Untitled meeting";
@@ -144,7 +151,7 @@ export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, o
             </p>
           )}
           {lines.map((l) => (
-            <Line key={l.id} time={formatClock(l.t)} speaker={speakersOn ? l.speaker : null} timeClass="text-muted-foreground" textClass="text-body">
+            <Line key={l.id} time={formatClock(l.t)} speaker={speakersOn ? l.speaker : null} speakers={meeting.speakers} names={names} onNameSpeaker={onNameSpeaker} timeClass="text-muted-foreground" textClass="text-body">
               {l.text}
             </Line>
           ))}

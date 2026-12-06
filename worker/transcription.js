@@ -139,6 +139,7 @@ async function processAudioQueue() {
   inflight = new Promise((r) => (finish = r));
   const { audio, language, source } = audioQueue.shift();
   let speaker_id = null;
+  let voice;
 
   self.postMessage({ status: "start" });
 
@@ -152,6 +153,7 @@ async function processAudioQueue() {
           const [processor, model] = await SpeakerVerificationPipeline.getInstance();
           const { last_hidden_state } = await model(await processor(audio));
           speaker_id = grouper.assign(last_hidden_state.data, audio.length / 16000);
+          voice = grouper.voice(speaker_id);
         } catch (error) {
           console.error("Speaker identification failed", error);
         }
@@ -184,7 +186,7 @@ async function processAudioQueue() {
     self.postMessage({ status: "error", error: error.message, stack: error.stack });
   } finally {
     // exactly one segment_end per generate, errors included
-    self.postMessage({ status: "segment_end", speaker_id });
+    self.postMessage({ status: "segment_end", speaker_id, voice });
     processing = false;
     finish();
     if (audioQueue.length > 0) {

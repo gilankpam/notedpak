@@ -78,7 +78,7 @@ export function useNotes(meetings) {
     worker.current.postMessage({
       type: "summarize",
       data: {
-        transcriptionText: transcriptText(meeting.lines, settings.stt.enableDiarization),
+        transcriptionText: transcriptText(meeting.lines, settings.stt.enableDiarization, meeting.speakers),
         meetingTitle: meeting.title,
         wantTitle: !meeting.title?.trim(),
         settings,

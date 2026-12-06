@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useMeetings } from "@/hook/meetings.js";
 import { useRecorder } from "@/hook/recorder.js";
 import { useNotes } from "@/hook/notes.js";
+import { useVoices } from "@/hook/voices.js";
 import { parseHash, meetingHash } from "@/lib/route.js";
 import { loadSettings } from "@/lib/settings.js";
 
@@ -16,7 +17,8 @@ const micOnly = typeof navigator !== "undefined" && !navigator.mediaDevices?.get
 
 export default function App() {
   const meetings = useMeetings();
-  const recorder = useRecorder(meetings);
+  const voices = useVoices(meetings);
+  const recorder = useRecorder(meetings, voices);
   const notes = useNotes(meetings);
   const [route, setRoute] = useState(() => parseHash(location.hash));
   const [menuOpen, setMenuOpen] = useState(false);
@@ -118,10 +120,11 @@ export default function App() {
     />
   );
 
+  const voiceNames = voices.voices.map((v) => v.name);
   const settingsView = route.view === "settings";
   let screen;
   if (route.view === "settings") {
-    screen = <SettingsScreen onDone={() => (location.hash = backHash.current)} />;
+    screen = <SettingsScreen voices={voices} onDone={() => (location.hash = backHash.current)} />;
   } else if (route.view === "meeting") {
     const meeting = meetings.meetings.find((m) => m.id === route.id);
     if (!meeting) {
@@ -134,6 +137,8 @@ export default function App() {
           elapsedMs={recorder.elapsedMs}
           model={recorder.model}
           speakersOn={live.diarize}
+          names={voiceNames}
+          onNameSpeaker={(i, n) => voices.name(meeting.id, i, n)}
           onPause={recorder.pause}
           onResume={recorder.resume}
           onToggleMic={recorder.toggleMic}
@@ -152,6 +157,8 @@ export default function App() {
           queued={notesQueue.current.includes(id)}
           notesError={notes.error?.meetingId === id ? notes.error.message : null}
           elsewhere={meeting.status === "recording" && liveId !== id}
+          names={voiceNames}
+          onNameSpeaker={(i, n) => voices.name(id, i, n)}
           onUpdate={(fn, opts) => meetings.update(id, fn, opts)}
           onRewrite={() => enqueueNotes(id)}
           onCancelNotes={notes.cancel}

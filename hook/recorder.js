@@ -3,7 +3,8 @@ import { AudioService } from "@/service/audio-service.js";
 import { TranscriptionService } from "@/service/transcription.js";
 import { loadSettings } from "@/lib/settings.js";
 import { getAsrModel } from "@/lib/asr-models.js";
-import { newMeeting, appendLine, lockName, createSegmentAssembler } from "@/lib/meeting.js";
+import { newMeeting, appendLine, lockName, createSegmentAssembler, setSpeaker } from "@/lib/meeting.js";
+import { updateSpeaker } from "@/lib/voices.js";
 
 const modelInfo = (stt) => {
   const { label, size } = getAsrModel(stt.model);
@@ -13,11 +14,13 @@ const elapsed = (r) => r.base + (r.since == null ? 0 : Date.now() - r.since);
 
 // Lives at the app root for the page's lifetime, so there is no unmount cleanup:
 // a StrictMode cleanup would cancel the Ready screen's preload.
-export function useRecorder(meetings) {
+export function useRecorder(meetings, voices) {
   const [svc] = useState(() => new TranscriptionService());
   const [audio] = useState(() => new AudioService());
   const meetingsRef = useRef(meetings);
   meetingsRef.current = meetings;
+  const voicesRef = useRef(voices);
+  voicesRef.current = voices;
 
   const modelRef = useRef(null);
   const [model, setModel] = useState(() => {
@@ -73,6 +76,7 @@ export function useRecorder(meetings) {
     show(r);
     await svc.drain(); // the last queued segments still reach the meeting
     meetingsRef.current.update(r.id, (m) => ({ ...m, status: "stopped", endedAt: Date.now(), durationMs: r.base }));
+    voicesRef.current.refresh(r.id);
     r.unlock();
     svc.onSegment = null;
     svc.dispose();
@@ -93,7 +97,13 @@ export function useRecorder(meetings) {
         if (u.type === "error") return setM({ error: u.message });
         if (u.type === "end") {
           const line = r.assembler.end(u.speaker);
-          if (line) meetingsRef.current.update(r.id, (m) => appendLine(m, line));
+          const heard = typeof u.speaker === "number" && u.voice;
+          if (line || heard) {
+            meetingsRef.current.update(r.id, (m) => {
+              if (heard) m = setSpeaker(m, u.speaker, updateSpeaker(m.speakers?.[u.speaker], u.voice, voicesRef.current.get()));
+              return line ? appendLine(m, line) : m;
+            });
+          }
         } else r.assembler.chunk(u.text);
         show(r);
       };

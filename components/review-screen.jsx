@@ -3,7 +3,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, RotateCw, Search, Sparkle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { editLine, formatClock, highlightParts, reviewSubtitle, speakerLabel, speakerColor, taskAt, toggleTask } from "@/lib/meeting.js";
+import { editLine, formatClock, highlightParts, reviewSubtitle, speakerColor, taskAt, toggleTask } from "@/lib/meeting.js";
+import { SpeakerName } from "@/components/speaker-name";
 
 const label = "font-display text-[13px] font-semibold tracking-[0.08em] text-subtle uppercase";
 const textBtn = "flex min-h-11 items-center text-[13px] font-medium text-link hover:text-link-hover disabled:opacity-50 md:min-h-0";
@@ -55,7 +56,7 @@ function NotesBody({ markdown, readOnly, streaming, onToggle }) {
   );
 }
 
-function TranscriptLine({ line, query, readOnly, onSave }) {
+function TranscriptLine({ line, query, readOnly, speakers, names, onNameSpeaker, onSave }) {
   const [editing, setEditing] = useState(false);
   const done = useRef(false);
   const close = (save, text) => {
@@ -77,9 +78,14 @@ function TranscriptLine({ line, query, readOnly, onSave }) {
     <div className="flex flex-col gap-0.5">
       <div className="flex items-baseline gap-2.5">
         {line.speaker != null && (
-          <span className={cn("text-xs font-semibold", speakerColor(line.speaker))}>
-            {speakerLabel(line.speaker)}
-          </span>
+          <SpeakerName
+            speaker={line.speaker}
+            speakers={speakers}
+            names={names}
+            readOnly={readOnly}
+            onName={(n) => onNameSpeaker(line.speaker, n)}
+            className={cn("relative z-10 -my-2.5 py-2.5 text-xs font-semibold md:my-0 md:py-0", speakerColor(line.speaker))} /* above the line button's tap area */
+          />
         )}
         <span className="font-mono text-[11.5px] text-muted-foreground">{formatClock(line.t)}</span>
       </div>
@@ -111,7 +117,7 @@ function TranscriptLine({ line, query, readOnly, onSave }) {
   );
 }
 
-export function ReviewScreen({ meeting, finishing, writing, queued, notesError, elsewhere, onUpdate, onRewrite, onCancelNotes }) {
+export function ReviewScreen({ meeting, finishing, writing, queued, notesError, elsewhere, names, onNameSpeaker, onUpdate, onRewrite, onCancelNotes }) {
   const notes = meeting.notes;
   const hasLines = meeting.lines.length > 0;
   const busy = finishing || !!writing || queued; // the notes are about to be (re)written: no notes edits
@@ -290,6 +296,9 @@ export function ReviewScreen({ meeting, finishing, writing, queued, notesError, 
                 line={l}
                 query={q}
                 readOnly={elsewhere}
+                speakers={meeting.speakers}
+                names={names}
+                onNameSpeaker={onNameSpeaker}
                 onSave={(text) => onUpdate((m) => editLine(m, l.id, text))}
               />
             ))}

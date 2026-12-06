@@ -86,10 +86,10 @@ export class AudioService {
       onnxWASMBasePath: `${import.meta.env.BASE_URL}vad/`,
       positiveSpeechThreshold: 0.7,
       negativeSpeechThreshold: 0.55,
-      // v6 frames are 32 ms: 9 / 3 / 6 frames
+      // v6 frames are 32 ms: 9 / 3 / 4 frames
       minSpeechMs: 288,
       preSpeechPadMs: 96,
-      redemptionMs: 192,
+      redemptionMs: 128,
       submitUserSpeechOnPause: true, // pause/stop hand over the speech in progress instead of dropping it
       onSpeechRealStart: turn.speechStart,
       onSpeechEnd: turn.speechEnd,
