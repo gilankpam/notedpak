@@ -92,9 +92,9 @@ export function useRecorder(meetings) {
         if (rec.current !== r) return;
         if (u.type === "error") return setM({ error: u.message });
         if (u.type === "end") {
-          const line = r.assembler.end();
+          const line = r.assembler.end(u.speaker);
           if (line) meetingsRef.current.update(r.id, (m) => appendLine(m, line));
-        } else r.assembler.chunk(u.text, u.speaker);
+        } else r.assembler.chunk(u.text);
         show(r);
       };
       const res = await audio.setupVAD(() => {}, (pcm) => {

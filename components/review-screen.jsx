@@ -3,9 +3,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, RotateCw, Search, Sparkle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { editLine, formatClock, highlightParts, reviewSubtitle, speakerLabel, taskAt, toggleTask } from "@/lib/meeting.js";
+import { editLine, formatClock, highlightParts, reviewSubtitle, speakerLabel, speakerColor, taskAt, toggleTask } from "@/lib/meeting.js";
 
-const SPEAKER_COLORS = ["text-speaker-1", "text-speaker-2", "text-speaker-3", "text-speaker-4", "text-speaker-5"];
 const label = "font-display text-[13px] font-semibold tracking-[0.08em] text-subtle uppercase";
 const textBtn = "flex min-h-11 items-center text-[13px] font-medium text-link hover:text-link-hover disabled:opacity-50 md:min-h-0";
 const list = "flex flex-col gap-1.5 pl-[18px] marker:text-placeholder";
@@ -78,7 +77,7 @@ function TranscriptLine({ line, query, readOnly, onSave }) {
     <div className="flex flex-col gap-0.5">
       <div className="flex items-baseline gap-2.5">
         {line.speaker != null && (
-          <span className={cn("text-xs font-semibold", SPEAKER_COLORS[line.speaker % SPEAKER_COLORS.length])}>
+          <span className={cn("text-xs font-semibold", speakerColor(line.speaker))}>
             {speakerLabel(line.speaker)}
           </span>
         )}

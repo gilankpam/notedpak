@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { formatClock, speakerLabel, speakerCount } from "@/lib/meeting.js";
+import { formatClock, speakerLabel, speakerColor, speakerCount } from "@/lib/meeting.js";
 
-const SPEAKER_COLORS = ["text-speaker-1", "text-speaker-2", "text-speaker-3", "text-speaker-4", "text-speaker-5"];
 const BAR_DELAYS = ["[animation-delay:-.2s]!", "[animation-delay:-.6s]!", "[animation-delay:-.1s]!", "[animation-delay:-.8s]!", "[animation-delay:-.4s]!"];
 
 const PauseIcon = (props) => (
@@ -42,7 +41,7 @@ function Status({ paused, children }) {
 
 function Line({ time, speaker, timeClass, textClass, children }) {
   const name = speaker != null && (
-    <span className={cn("font-semibold", SPEAKER_COLORS[speaker % SPEAKER_COLORS.length])}>{speakerLabel(speaker)}</span>
+    <span className={cn("font-semibold", speakerColor(speaker))}>{speakerLabel(speaker)}</span>
   );
   return (
     <div className="flex flex-col gap-0.5 md:grid md:grid-cols-[64px_1fr] md:gap-4">
