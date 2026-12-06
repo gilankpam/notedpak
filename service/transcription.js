@@ -16,7 +16,7 @@ export class TranscriptionService {
   }
 
   _initializeWorker() {
-    this.worker = new Worker(new URL('../public/worker/transcription.js', import.meta.url), {
+    this.worker = new Worker(new URL('../worker/transcription.js', import.meta.url), {
       type: 'module'
     });
 
