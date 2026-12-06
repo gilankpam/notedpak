@@ -4,6 +4,7 @@ import { MeetingRail } from "@/components/meeting-rail";
 import { ReadyScreen } from "@/components/ready-screen";
 import { RecordingScreen } from "@/components/recording-screen";
 import { ReviewScreen } from "@/components/review-screen";
+import { SettingsScreen } from "@/components/settings-screen";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useMeetings } from "@/hook/meetings.js";
 import { useRecorder } from "@/hook/recorder.js";
@@ -21,6 +22,9 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [startError, setStartError] = useState(null);
   const settings = loadSettings(); // read per render so changes made in Settings show on return
+
+  const backHash = useRef("#/"); // last non-settings hash, where Settings returns to
+  if (route.view !== "settings") backHash.current = location.hash || "#/";
 
   useEffect(() => {
     const onHash = () => {
@@ -114,15 +118,10 @@ export default function App() {
     />
   );
 
+  const settingsView = route.view === "settings";
   let screen;
   if (route.view === "settings") {
-    // Task 8 replaces this
-    screen = (
-      <div className="p-8">
-        <h1 className="font-display text-3xl font-medium">Settings</h1>
-        <p className="mt-2 text-subtle">Settings coming.</p>
-      </div>
-    );
+    screen = <SettingsScreen onDone={() => (location.hash = backHash.current)} />;
   } else if (route.view === "meeting") {
     const meeting = meetings.meetings.find((m) => m.id === route.id);
     if (!meeting) {
@@ -173,14 +172,14 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col">
-      <AppHeader onMenu={() => setMenuOpen(true)} />
+      {!settingsView && <AppHeader onMenu={() => setMenuOpen(true)} />}
       {meetings.saveError && (
         <div role="alert" className="border-b border-border bg-badge px-5 py-2.5 text-[13px] text-badge-foreground">
           {meetings.saveError}
         </div>
       )}
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-60 flex-none overflow-y-auto border-r border-border md:block">{rail}</aside>
+        {!settingsView && <aside className="hidden w-60 flex-none overflow-y-auto border-r border-border md:block">{rail}</aside>}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">{screen}</main>
       </div>
       <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
