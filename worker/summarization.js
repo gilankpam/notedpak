@@ -1,7 +1,7 @@
 /* eslint-disable no-restricted-globals */
 import { AutoTokenizer, AutoModelForCausalLM, TextStreamer, env } from "@huggingface/transformers";
 import { loadErrorMessage } from "../lib/offline.js";
-import { getNotesModel, tooLongMessage } from "../lib/notes-models.js";
+import { getNotesModel, tooLongMessage, notesDtype } from "../lib/notes-models.js";
 
 env.allowLocalModels = false;
 
@@ -28,11 +28,11 @@ Here is the transcript:
   return userMsg;
 }
 
-// Returns the dtype to load: q4f16 needs f16 shaders; without them ORT fails (e.g. on Gather), so use q4.
+// Resolves to whether the GPU has f16 shaders.
 async function checkWebGPU() {
   const adapter = typeof navigator !== "undefined" && navigator.gpu ? await navigator.gpu.requestAdapter() : null;
   if (!adapter) throw new Error("WebGPU is not supported by this browser. Local model disabled.");
-  return adapter.features.has("shader-f16") ? "q4f16" : "q4";
+  return adapter.features.has("shader-f16");
 }
 
 // Tokenizer and model load separately so a too-long meeting never downloads the model.
@@ -170,7 +170,7 @@ const onLoadFail = (e) => { throw new Error(loadErrorMessage(e, navigator.onLine
 
 async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) {
   try {
-    const dtype = await checkWebGPU();
+    const dtype = notesDtype(entry, await checkWebGPU());
     const progress = (p) => self.postMessage(p);
     const tokenizer = await SummarizationPipeline.getTokenizer(entry.repo, progress).catch(onLoadFail);
 
