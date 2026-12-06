@@ -72,11 +72,12 @@ class SpeakerVerificationPipeline {
   }
 
   static async unloadModel() {
+    const model = this.model;
     this.processor = null;
-    if (this.model) {
-      await this.model.dispose();
-    }
     this.model = null;
+    if (model) {
+      await model.dispose();
+    }
   }
 }
 
@@ -240,8 +241,11 @@ async function unload() {
   await inflight; // never dispose the model under a running inference
   useDiarization = false;
   speakerEmbeddings = [];
-  await SpeakerVerificationPipeline.unloadModel();
-  await AutomaticSpeechRecognitionPipeline.unloadModel();
+  try {
+    await SpeakerVerificationPipeline.unloadModel();
+  } finally {
+    await AutomaticSpeechRecognitionPipeline.unloadModel();
+  }
 }
 
 // load/unload must not interleave; generate and drain stay synchronous
@@ -260,7 +264,8 @@ self.addEventListener("message", async (e) => {
       modelReady = false;
       audioQueue = [];
       drainRequested = false;
-      lifecycle = lifecycle.then(unload);
+      // a failed unload must not wedge the chain: later loads still have to run
+      lifecycle = lifecycle.then(unload).catch((e) => console.error('unload failed', e));
       break;
     case "drain":
       drain();
