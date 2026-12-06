@@ -96,7 +96,7 @@ export function useRecorder(meetings, voices) {
         if (rec.current !== r) return;
         if (u.type === "error") return setM({ error: u.message });
         if (u.type === "end") {
-          const line = r.assembler.end(u.speaker);
+          const line = r.assembler.end(u.speaker, u.next);
           const heard = typeof u.speaker === "number" && u.voice;
           if (line || heard) {
             meetingsRef.current.update(r.id, (m) => {

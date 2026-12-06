@@ -2,6 +2,7 @@ import {
   pipeline,
   AutoProcessor,
   AutoModel,
+  AutoModelForAudioFrameClassification,
   TextStreamer,
   Tensor,
   env
@@ -9,6 +10,7 @@ import {
 import { getAsrModel, maxNewTokens, pickLanguage } from "../lib/asr-models.js";
 import { loadErrorMessage } from "../lib/offline.js";
 import { createSpeakerGrouper } from "../lib/speakers.js";
+import { speakerParts, mergeAdjacent } from "../lib/segments.js";
 
 env.allowLocalModels = false;
 
@@ -86,6 +88,66 @@ class SpeakerVerificationPipeline {
   }
 }
 
+// Who speaks when inside a clip, so back-to-back speakers are split even without a pause between them.
+class SegmentationPipeline {
+  static model_id = "onnx-community/pyannote-segmentation-3.0";
+  static model = null;
+  static processor = null;
+
+  static async getInstance(progress_callback = () => {}) {
+    this.processor ??= await AutoProcessor.from_pretrained(this.model_id, { progress_callback });
+    this.model ??= await AutoModelForAudioFrameClassification.from_pretrained(this.model_id, {
+      device: "wasm",
+      dtype: "fp32",
+      progress_callback,
+    });
+    return [this.processor, this.model];
+  }
+
+  static async unloadModel() {
+    const model = this.model;
+    this.processor = null;
+    this.model = null;
+    if (model) {
+      await model.dispose();
+    }
+  }
+}
+
+const SR = 16000;
+const slice = (audio, { start, end }) => audio.subarray(Math.round(start * SR), Math.round(end * SR));
+
+// The clip as [{ start, end, speaker }] (seconds, meeting speaker ids); a failed step degrades, never loses text.
+async function diarize(audio) {
+  const total = audio.length / SR;
+  let parts = [{ start: 0, end: total, speaker: 0 }];
+  const { processor, model } = SegmentationPipeline;
+  if (processor && model) {
+    try {
+      const { logits } = await model(await processor(audio));
+      parts = speakerParts(processor.post_process_speaker_diarization(logits, audio.length)[0], total);
+    } catch (error) {
+      console.error("Speaker segmentation failed", error);
+    }
+  }
+  // one voice print per local speaker, from all of their parts: longer audio matches better
+  const ids = new Map();
+  for (const local of new Set(parts.map((p) => p.speaker))) {
+    const pieces = parts.filter((p) => p.speaker === local).map((p) => slice(audio, p));
+    const clip = new Float32Array(pieces.reduce((n, x) => n + x.length, 0));
+    pieces.reduce((at, x) => (clip.set(x, at), at + x.length), 0);
+    try {
+      const [processor, model] = await SpeakerVerificationPipeline.getInstance();
+      const { last_hidden_state } = await model(await processor(clip));
+      ids.set(local, grouper.assign(last_hidden_state.data, clip.length / SR));
+    } catch (error) {
+      console.error("Speaker identification failed", error);
+      ids.set(local, null);
+    }
+  }
+  return mergeAdjacent(parts.map((p) => ({ ...p, speaker: ids.get(p.speaker) })));
+}
+
 let processing = false;
 let audioQueue = []; // Initialize the audio queue
 let useDiarization = false;
@@ -138,27 +200,20 @@ async function processAudioQueue() {
   let finish;
   inflight = new Promise((r) => (finish = r));
   const { audio, language, source } = audioQueue.shift();
-  let speaker_id = null;
-  let voice;
+  let parts = [{ start: 0, end: audio.length / SR, speaker: useDiarization && source === "you" ? "you" : null }];
+  let i = 0; // the part being transcribed
+  // next: ms from the clip's start to the following part; omitted on the part that closes the clip
+  const segmentEnd = (part, next) => ({
+    status: "segment_end",
+    speaker_id: part.speaker,
+    voice: typeof part.speaker === "number" ? grouper.voice(part.speaker) : undefined,
+    ...(next && { next: Math.round(next.start * 1000) }),
+  });
 
   self.postMessage({ status: "start" });
 
   try {
-    if (useDiarization) {
-      if (source === "you") {
-        speaker_id = "you";
-      } else {
-        // a failed speaker step must not lose the transcript line
-        try {
-          const [processor, model] = await SpeakerVerificationPipeline.getInstance();
-          const { last_hidden_state } = await model(await processor(audio));
-          speaker_id = grouper.assign(last_hidden_state.data, audio.length / 16000);
-          voice = grouper.voice(speaker_id);
-        } catch (error) {
-          console.error("Speaker identification failed", error);
-        }
-      }
-    }
+    if (useDiarization && source !== "you") parts = await diarize(audio);
 
     const [asr, entry] = AutomaticSpeechRecognitionPipeline.getInstance();
 
@@ -177,16 +232,20 @@ async function processAudioQueue() {
 
     // English-only models error when given a language
     const lang = !entry.multilingual ? undefined : language === "auto" ? await detectLanguage(asr, audio) : language;
-    await asr(audio, {
-      language: lang,
-      max_new_tokens: maxNewTokens(audio.length),
-      streamer,
-    });
+    for (; i < parts.length; i++) {
+      const audioPart = slice(audio, parts[i]);
+      await asr(audioPart, {
+        language: lang,
+        max_new_tokens: maxNewTokens(audioPart.length),
+        streamer,
+      });
+      if (i < parts.length - 1) self.postMessage(segmentEnd(parts[i], parts[i + 1]));
+    }
   } catch (error) {
     self.postMessage({ status: "error", error: error.message, stack: error.stack });
   } finally {
-    // exactly one segment_end per generate, errors included
-    self.postMessage({ status: "segment_end", speaker_id, voice });
+    // exactly one closing segment_end per generate, errors included; parts after an error are dropped
+    self.postMessage(segmentEnd(parts[Math.min(i, parts.length - 1)]));
     processing = false;
     finish();
     if (audioQueue.length > 0) {
@@ -219,6 +278,13 @@ async function load({ modelName, enableDiarization, loadId } = null) {
       const [verificationProcessor, verificationModel] = await SpeakerVerificationPipeline.getInstance(x => self.postMessage(x)).catch(onLoadFail); 
       const verificationInputs = await verificationProcessor(new Float32Array(16000 * 1));
       await verificationModel(verificationInputs)
+      // optional: without it (e.g. offline before its first download) clips just aren't split by speaker
+      try {
+        const [segProcessor, segModel] = await SegmentationPipeline.getInstance(x => self.postMessage(x));
+        await segModel(await segProcessor(new Float32Array(16000)));
+      } catch (error) {
+        console.warn("Speaker segmentation unavailable; clips won't be split by speaker", error);
+      }
     }
 
     self.postMessage({ status: "ready", loadId });
@@ -236,7 +302,11 @@ async function unload() {
   useDiarization = false;
   grouper = null;
   try {
-    await SpeakerVerificationPipeline.unloadModel();
+    try {
+      await SpeakerVerificationPipeline.unloadModel();
+    } finally {
+      await SegmentationPipeline.unloadModel();
+    }
   } finally {
     await AutomaticSpeechRecognitionPipeline.unloadModel();
   }

@@ -17,7 +17,7 @@ export class TranscriptionService {
     });
 
     this.worker.onmessage = (event) => {
-      const { status, output, speaker_id, voice, error, stack, loadId } = event.data;
+      const { status, output, speaker_id, voice, next, error, stack, loadId } = event.data;
 
       switch (status) {
         case 'ready':
@@ -33,7 +33,7 @@ export class TranscriptionService {
           }
           break;
         case 'segment_end':
-          this.onSegment?.({ type: 'end', speaker: speaker_id ?? null, voice });
+          this.onSegment?.({ type: 'end', speaker: speaker_id ?? null, voice, next });
           break;
         case 'drained':
           this._resolveDrains();
