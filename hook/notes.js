@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback } from "react";
 import { loadSettings, notesModelLabel } from "@/lib/settings.js";
 import { transcriptText } from "@/lib/meeting.js";
+import { cleanTitle } from "@/lib/notes-models.js";
 
 const SAVE_EVERY_MS = 2000;
 
@@ -49,6 +50,10 @@ export function useNotes(meetings) {
       const due = Date.now() - j.savedAt >= SAVE_EVERY_MS;
       if (due) j.savedAt = Date.now();
       setNotes(j.meetingId, (n) => ({ markdown: n.markdown + output }), { debounceMs: due ? 0 : SAVE_EVERY_MS });
+    } else if (status === "title") {
+      const title = cleanTitle(output ?? "");
+      // read the title at write time: a name typed while the notes were written wins
+      if (title) meetingsRef.current.update(j.meetingId, (m) => (m.title?.trim() ? m : { ...m, title }));
     } else if (status === "summarizing_complete") finish({ complete: true });
     else if (status === "error") {
       const { meetingId } = finish({ complete: false });
@@ -75,6 +80,7 @@ export function useNotes(meetings) {
       data: {
         transcriptionText: transcriptText(meeting.lines, settings.stt.enableDiarization),
         meetingTitle: meeting.title,
+        wantTitle: !meeting.title?.trim(),
         settings,
       },
     });

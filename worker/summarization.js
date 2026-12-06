@@ -1,7 +1,7 @@
 /* eslint-disable no-restricted-globals */
 import { AutoTokenizer, AutoModelForCausalLM, TextStreamer, env } from "@huggingface/transformers";
 import { loadErrorMessage } from "../lib/offline.js";
-import { getNotesModel, tooLongMessage, notesDtype, notesUserMessage } from "../lib/notes-models.js";
+import { getNotesModel, tooLongMessage, notesDtype, notesUserMessage, titleMessages } from "../lib/notes-models.js";
 
 env.allowLocalModels = false;
 
@@ -42,7 +42,7 @@ class SummarizationPipeline {
 }
 
 // Function to generate summary using OpenAI API
-async function generateSummaryOpenAI({ transcriptionText, meetingTitle, settings }) {
+async function generateSummaryOpenAI({ transcriptionText, meetingTitle, wantTitle, settings }) {
   self.postMessage({ status: "summarizing_started" }); // OpenAI doesn't have a "thinking" phase in the same way
 
   const { apiToken, baseUrl, modelName } = settings.llm.openai;
@@ -129,6 +129,23 @@ async function generateSummaryOpenAI({ transcriptionText, meetingTitle, settings
       if (accumulatedChunks.includes('[DONE]')) break; // Ensure loop termination if [DONE] is the last part
     }
     
+    if (wantTitle && fullSummary.trim()) {
+      // a failed title must never fail the notes
+      try {
+        const res = await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiToken}` },
+          body: JSON.stringify({ model: modelName, messages: titleMessages(fullSummary), stream: false }),
+          signal: AbortSignal.timeout(15000), // a stalled title must not hold finished notes in "writing"
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        self.postMessage({ status: "title", output: json.choices?.[0]?.message?.content ?? "" });
+      } catch (e) {
+        console.warn("Summarization worker: title request failed", e);
+      }
+    }
+
     self.postMessage({
       status: "summarizing_complete",
       output: fullSummary,
@@ -147,7 +164,7 @@ async function generateSummaryOpenAI({ transcriptionText, meetingTitle, settings
 // only download failures get the "not downloaded yet" wording
 const onLoadFail = (e) => { throw new Error(loadErrorMessage(e, navigator.onLine), { cause: e }); };
 
-async function generateSummaryLocal({ transcriptionText, meetingTitle, entry, prompt }) {
+async function generateSummaryLocal({ transcriptionText, meetingTitle, wantTitle, entry, prompt }) {
   try {
     const dtype = notesDtype(entry, await checkWebGPU());
     const progress = (p) => self.postMessage(p);
@@ -175,24 +192,46 @@ async function generateSummaryLocal({ transcriptionText, meetingTitle, entry, pr
     self.postMessage({ status: "summarizing_started" });
     self.postMessage({ status: "update", output: "", state: "thinking" });
 
+    let notes = "";
     const streamer = new TextStreamer(tokenizer, {
       skip_prompt: true,
       skip_special_tokens: true,
-      callback_function: (output) => self.postMessage({ status: "update", output, state: "answering" }),
+      callback_function: (output) => { notes += output; self.postMessage({ status: "update", output, state: "answering" }); },
     });
 
     await model.generate({ ...inputs, do_sample: false, max_new_tokens: 2048, streamer });
+
+    if (wantTitle && notes.trim()) {
+      // a failed title must never fail the notes
+      try {
+        let title = "";
+        const titleInputs = tokenizer.apply_chat_template(titleMessages(notes), {
+          add_generation_prompt: true,
+          return_dict: true,
+          enable_thinking: false,
+        });
+        const titleStreamer = new TextStreamer(tokenizer, {
+          skip_prompt: true,
+          skip_special_tokens: true,
+          callback_function: (output) => { title += output; },
+        });
+        await model.generate({ ...titleInputs, do_sample: false, max_new_tokens: 24, streamer: titleStreamer });
+        self.postMessage({ status: "title", output: title });
+      } catch (e) {
+        console.warn("Summarization worker: title generation failed", e);
+      }
+    }
     self.postMessage({ status: "summarizing_complete" });
   } catch (e) {
     self.postMessage({ status: "error", type: "summarization_error", data: e.toString() });
   }
 }
 
-async function generateSummary({ transcriptionText, meetingTitle, settings }) {
+async function generateSummary({ transcriptionText, meetingTitle, wantTitle, settings }) {
   if (settings?.llm?.type === "openai") {
-    await generateSummaryOpenAI({ transcriptionText, meetingTitle, settings });
+    await generateSummaryOpenAI({ transcriptionText, meetingTitle, wantTitle, settings });
   } else {
-    await generateSummaryLocal({ transcriptionText, meetingTitle, entry: getNotesModel(settings?.llm?.localModel), prompt: settings.llm.prompt });
+    await generateSummaryLocal({ transcriptionText, meetingTitle, wantTitle, entry: getNotesModel(settings?.llm?.localModel), prompt: settings.llm.prompt });
   }
 }
 
