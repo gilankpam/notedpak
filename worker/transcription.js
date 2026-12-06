@@ -3,10 +3,11 @@ import {
   AutoProcessor,
   AutoModel,
   TextStreamer,
-  cos_sim,
   env
 } from "@huggingface/transformers";
 import { getAsrModel, maxNewTokens } from "../lib/asr-models.js";
+import { loadErrorMessage } from "../lib/offline.js";
+import { createSpeakerGrouper } from "../lib/speakers.js";
 
 env.allowLocalModels = false;
 
@@ -48,7 +49,7 @@ class AutomaticSpeechRecognitionPipeline {
 }
 
 class SpeakerVerificationPipeline {
-  static model_id = "Xenova/wavlm-base-plus-sv";
+  static model_id = "onnx-community/wespeaker-voxceleb-resnet34-LM";
   static model = null;
   static processor = null;
 
@@ -84,42 +85,11 @@ class SpeakerVerificationPipeline {
 let processing = false;
 let audioQueue = []; // Initialize the audio queue
 let useDiarization = false;
-let speakerEmbeddings = [];
-const SIMILARITY_THRESHOLD = 0.7; // Threshold for considering embeddings as same speaker
+const SPEAKER_THRESHOLD = 0.5; // tuned by ear on a real call
+let grouper = null;
 
-function getSpeakerId(newEmbeddings) {
-  if (speakerEmbeddings.length === 0) {
-    speakerEmbeddings.push(newEmbeddings);
-    return 0; // First speaker
-  }
-
-  let bestMatchSpeakerId = -1;
-  let highestSimilarity = -1;
-
-  for (let i = 0; i < speakerEmbeddings.length; i++) {
-    const existingEmbedding = speakerEmbeddings[i];
-    const similarity = cos_sim(existingEmbedding, newEmbeddings);
-
-    if (similarity > highestSimilarity) {
-      highestSimilarity = similarity;
-      if (similarity >= SIMILARITY_THRESHOLD) {
-        bestMatchSpeakerId = i;
-      }
-    }
-  }
-
-  if (bestMatchSpeakerId !== -1) {
-    // Found a sufficiently similar speaker
-    return bestMatchSpeakerId;
-  } else {
-    // No existing speaker is similar enough, add as a new speaker
-    speakerEmbeddings.push(newEmbeddings);
-    return speakerEmbeddings.length - 1; // New speaker ID
-  }
-}
-
-async function generate({ audio, language = 'en'}) {
-  audioQueue.push({ audio, language });
+async function generate({ audio, language = 'en', source = 'other' }) {
+  audioQueue.push({ audio, language, source });
   if (!processing) {
     processAudioQueue();
   }
@@ -154,21 +124,25 @@ async function processAudioQueue() {
   processing = true;
   let finish;
   inflight = new Promise((r) => (finish = r));
-  const { audio, language } = audioQueue.shift();
+  const { audio, language, source } = audioQueue.shift();
+  let speaker_id = null;
 
   self.postMessage({ status: "start" });
 
   try {
-    let speaker_id = null;
-
     if (useDiarization) {
-      // Get speaker verification first
-      const [verificationProcessor, verificationModel] = await SpeakerVerificationPipeline.getInstance();
-      // Use a slice of the audio for speaker ID, ensuring it's not longer than the audio itself
-      const audioSliceForSpeakerId = audio.length >= 2 * 16000 ? audio.slice(16000, 2 * 16000) : audio;
-      const verificationInputs = await verificationProcessor(audioSliceForSpeakerId);
-      const { embeddings } = await verificationModel(verificationInputs);
-      speaker_id = getSpeakerId(embeddings.data);
+      if (source === "you") {
+        speaker_id = "you";
+      } else {
+        // a failed speaker step must not lose the transcript line
+        try {
+          const [processor, model] = await SpeakerVerificationPipeline.getInstance();
+          const { last_hidden_state } = await model(await processor(audio));
+          speaker_id = grouper.assign(last_hidden_state.data, audio.length / 16000);
+        } catch (error) {
+          console.error("Speaker identification failed", error);
+        }
+      }
     }
 
     const [asr, entry] = AutomaticSpeechRecognitionPipeline.getInstance();
@@ -177,7 +151,6 @@ async function processAudioQueue() {
       self.postMessage({
         status: "update",
         output,
-        speaker_id 
       });
     };
 
@@ -197,7 +170,7 @@ async function processAudioQueue() {
     self.postMessage({ status: "error", error: error.message, stack: error.stack });
   } finally {
     // exactly one segment_end per generate, errors included
-    self.postMessage({ status: "segment_end" });
+    self.postMessage({ status: "segment_end", speaker_id });
     processing = false;
     finish();
     if (audioQueue.length > 0) {
@@ -208,21 +181,26 @@ async function processAudioQueue() {
   }
 }
 
+// only download failures get the "not downloaded yet" wording
+const onLoadFail = (e) => { throw new Error(loadErrorMessage(e, navigator.onLine), { cause: e }); };
+
 async function load({ modelName, enableDiarization, loadId } = null) {
   modelReady = false;
   const myEpoch = epoch;
+  // set up front: a failed load is retried without unload(), so stale state would leak
+  useDiarization = !!enableDiarization;
+  grouper = enableDiarization ? createSpeakerGrouper({ threshold: SPEAKER_THRESHOLD }) : null;
   try {
     const [asr] =
       // pipeline() emits its own 'ready'; only ours (after warmup) may tell the app to start sending audio
-      await AutomaticSpeechRecognitionPipeline.loadModel(x => x.status !== 'ready' && self.postMessage(x), modelName)
+      await AutomaticSpeechRecognitionPipeline.loadModel(x => x.status !== 'ready' && self.postMessage(x), modelName).catch(onLoadFail)
 
     // 1 s of silence compiles the WebGPU shaders before real audio arrives
     await asr(new Float32Array(16000), { max_new_tokens: 1 });
 
     if (enableDiarization) {
-      useDiarization = enableDiarization;
       // Load speaker verification
-      const [verificationProcessor, verificationModel] = await SpeakerVerificationPipeline.getInstance(x => self.postMessage(x)); 
+      const [verificationProcessor, verificationModel] = await SpeakerVerificationPipeline.getInstance(x => self.postMessage(x)).catch(onLoadFail); 
       const verificationInputs = await verificationProcessor(new Float32Array(16000 * 1));
       await verificationModel(verificationInputs)
     }
@@ -240,7 +218,7 @@ async function load({ modelName, enableDiarization, loadId } = null) {
 async function unload() {
   await inflight; // never dispose the model under a running inference
   useDiarization = false;
-  speakerEmbeddings = [];
+  grouper = null;
   try {
     await SpeakerVerificationPipeline.unloadModel();
   } finally {

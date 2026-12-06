@@ -92,15 +92,15 @@ export function useRecorder(meetings) {
         if (rec.current !== r) return;
         if (u.type === "error") return setM({ error: u.message });
         if (u.type === "end") {
-          const line = r.assembler.end();
+          const line = r.assembler.end(u.speaker);
           if (line) meetingsRef.current.update(r.id, (m) => appendLine(m, line));
-        } else r.assembler.chunk(u.text, u.speaker);
+        } else r.assembler.chunk(u.text);
         show(r);
       };
-      const res = await audio.setupVAD(() => {}, (pcm) => {
+      const res = await audio.setupVAD((pcm, from) => {
         if (rec.current !== r) return;
         r.assembler.sent(Math.max(0, elapsed(r) - pcm.length / 16));
-        svc.send(pcm);
+        svc.send(pcm, from === "mic" && !audio.micOnly ? "you" : "other");
       });
       if (res !== "ok") return { error: res };
 
@@ -127,7 +127,7 @@ export function useRecorder(meetings) {
   const pause = useCallback(() => {
     const r = rec.current;
     if (!r || r.paused || r.finishing) return;
-    audio.pauseVAD();
+    audio.pauseVAD()?.catch(() => {});
     r.base = elapsed(r);
     r.since = null;
     r.paused = true;
