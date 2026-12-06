@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Item as RadioCard } from "@radix-ui/react-radio-group";
 import { Check, ChevronLeft } from "lucide-react";
 import { ASR_LANGUAGES, ASR_MODELS, DEFAULT_ASR_MODEL, getAsrModel } from "@/lib/asr-models.js";
+import { DEFAULT_NOTES_PROMPT } from "@/lib/notes-models.js";
 import { LOCAL_NOTES_MODELS, checkWebGPU, loadSettings, saveSettings } from "@/lib/settings.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -217,6 +218,32 @@ export function SettingsScreen({ onDone }) {
                 </div>
               </div>
             )}
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="prompt" className={fieldLabel}>Instructions for the notes</Label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={s.llm.prompt === DEFAULT_NOTES_PROMPT}
+                  onClick={() => setLlm({ prompt: DEFAULT_NOTES_PROMPT })}
+                >
+                  Reset to default
+                </Button>
+              </div>
+              <textarea
+                id="prompt"
+                rows={10}
+                value={s.llm.prompt}
+                onChange={(e) => setLlm({ prompt: e.target.value })}
+                aria-describedby="prompt-hint"
+                className="w-full rounded-[10px] border border-input bg-background px-3 py-2.5 font-mono text-[13px] leading-normal text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              />
+              <span id="prompt-hint" className="text-[12.5px] text-muted-foreground">
+                The meeting title, time and transcript are added after these. Leave it empty to use the default.
+              </span>
+            </div>
           </Section>
         </div>
       </div>

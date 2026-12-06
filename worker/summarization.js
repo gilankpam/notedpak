@@ -1,32 +1,11 @@
 /* eslint-disable no-restricted-globals */
 import { AutoTokenizer, AutoModelForCausalLM, TextStreamer, env } from "@huggingface/transformers";
 import { loadErrorMessage } from "../lib/offline.js";
-import { getNotesModel, tooLongMessage, notesDtype } from "../lib/notes-models.js";
+import { getNotesModel, tooLongMessage, notesDtype, notesUserMessage } from "../lib/notes-models.js";
 
 env.allowLocalModels = false;
 
 const systemPrompt = "You are a helpful meeting summarization assistant. Provide a concise summary based on the provided transcript.";
-
-function getUserMessage(meetingTitle, transcriptionText) {
-  let userMsg = `Summarize the following meeting transcript concisely, focusing on key decisions, action items, and important discussions. Current time is ${new Date()}`;
-  if (meetingTitle && meetingTitle.trim() !== "") {
-    userMsg += `\nThe title of this meeting is "${meetingTitle}".`;
-  }
-  userMsg += `
-Write the notes in markdown with exactly these headings, in this order:
-## Overview
-## Decisions
-## Action items
-## Next steps
-
-Under "## Action items", write each item as "- [ ] task (owner)"; add the owner in parentheses only if the transcript names one.
-Keep it concise and professional; leave out unnecessary details.
-
-Here is the transcript:
-"${transcriptionText}"`;
-
-  return userMsg;
-}
 
 // Resolves to whether the GPU has f16 shaders.
 async function checkWebGPU() {
@@ -79,7 +58,7 @@ async function generateSummaryOpenAI({ transcriptionText, meetingTitle, settings
 
   const messages = [
     { role: "system", content: systemPrompt },
-    { role: "user", content: getUserMessage(meetingTitle, transcriptionText) }
+    { role: "user", content: notesUserMessage(settings.llm.prompt, meetingTitle, transcriptionText) }
   ];
 
   // Inform the UI
@@ -168,7 +147,7 @@ async function generateSummaryOpenAI({ transcriptionText, meetingTitle, settings
 // only download failures get the "not downloaded yet" wording
 const onLoadFail = (e) => { throw new Error(loadErrorMessage(e, navigator.onLine), { cause: e }); };
 
-async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) {
+async function generateSummaryLocal({ transcriptionText, meetingTitle, entry, prompt }) {
   try {
     const dtype = notesDtype(entry, await checkWebGPU());
     const progress = (p) => self.postMessage(p);
@@ -176,7 +155,7 @@ async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) 
 
     const messages = [
       { role: "system", content: systemPrompt },
-      { role: "user", content: getUserMessage(meetingTitle, transcriptionText) }
+      { role: "user", content: notesUserMessage(prompt, meetingTitle, transcriptionText) }
     ];
     const inputs = tokenizer.apply_chat_template(messages, {
       add_generation_prompt: true,
@@ -213,7 +192,7 @@ async function generateSummary({ transcriptionText, meetingTitle, settings }) {
   if (settings?.llm?.type === "openai") {
     await generateSummaryOpenAI({ transcriptionText, meetingTitle, settings });
   } else {
-    await generateSummaryLocal({ transcriptionText, meetingTitle, entry: getNotesModel(settings?.llm?.localModel) });
+    await generateSummaryLocal({ transcriptionText, meetingTitle, entry: getNotesModel(settings?.llm?.localModel), prompt: settings.llm.prompt });
   }
 }
 
