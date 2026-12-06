@@ -3,7 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, RotateCw, Search, Sparkle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { editLine, formatClock, highlightParts, reviewSubtitle, speakerLabel, taskIndexAt, toggleTask } from "@/lib/meeting.js";
+import { editLine, formatClock, highlightParts, reviewSubtitle, speakerLabel, taskAt, toggleTask } from "@/lib/meeting.js";
 
 const SPEAKER_COLORS = ["text-speaker-1", "text-speaker-2", "text-speaker-3", "text-speaker-4", "text-speaker-5"];
 const label = "font-display text-[13px] font-semibold tracking-[0.08em] text-subtle uppercase";
@@ -25,8 +25,7 @@ function NotesBody({ markdown, readOnly, streaming, onToggle }) {
     input: () => null, // gfm's disabled checkbox; task rows render their own
     li: ({ node, className, children }) => {
       if (className !== "task-list-item") return <li>{children}</li>;
-      const n = taskIndexAt(markdown, node.position.start.offset);
-      const checked = !!node.children.find((c) => c.tagName === "input")?.properties.checked;
+      const { index: n, checked } = taskAt(markdown, node.position.start.offset); // from the source: loose lists nest the input in a <p>
       return (
         <li className="list-none border-b border-border last:border-b-0">
           <label className="flex cursor-pointer items-start gap-3 px-3.5 py-3">
@@ -95,7 +94,7 @@ function TranscriptLine({ line, query, readOnly, onSave }) {
           onBlur={(e) => close(true, e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") close(false);
-            else if (e.key === "Enter" && !e.shiftKey) {
+            else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               close(true, e.currentTarget.value);
             }
@@ -130,6 +129,7 @@ export function ReviewScreen({ meeting, finishing, writing, queued, notesError, 
 
   const rewrite = () => {
     if (notes?.edited && !window.confirm("Replace your edited notes with new ones?")) return;
+    setEditingNotes(false);
     onRewrite();
   };
   const copy = () => navigator.clipboard.writeText(notes.markdown).then(() => setCopied(true), () => {});
@@ -141,7 +141,7 @@ export function ReviewScreen({ meeting, finishing, writing, queued, notesError, 
 
   let status = null;
   if (finishing) status = "Finishing transcript…";
-  else if (!hasLines) status = "Nothing was transcribed";
+  else if (!hasLines && !elsewhere) status = "Nothing was transcribed";
   else if (queued) status = "Waiting to write notes…";
   else if (writing === "loading") status = "Loading notes model…";
   else if (writing === "thinking") status = "Thinking…";
@@ -160,7 +160,7 @@ export function ReviewScreen({ meeting, finishing, writing, queued, notesError, 
         </div>
       )}
 
-      <div className="flex flex-wrap items-end justify-between gap-5 border-b border-[#1A1D21] px-5 pt-5 pb-4 md:px-8 md:pt-7 md:pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-5 border-b border-divider px-5 pt-5 pb-4 md:px-8 md:pt-7 md:pb-5">
         <div className="flex min-w-0 flex-1 basis-[280px] flex-col gap-2">
           <h1 className="font-display text-[26px] font-medium tracking-[-0.02em] md:text-[30px]">
             <input

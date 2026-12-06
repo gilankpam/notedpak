@@ -91,7 +91,7 @@ export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, o
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       {/* phone header */}
-      <div className="flex flex-col gap-3.5 border-b border-[#1A1D21] px-5 pt-5 pb-4 md:hidden">
+      <div className="flex flex-col gap-3.5 border-b border-divider px-5 pt-5 pb-4 md:hidden">
         <div className="flex items-center justify-between text-[13px]">
           <Status paused={paused}>{micOnly ? "Recording · mic only" : "Recording"}</Status>
           <span className="font-mono text-[22px] font-medium" role="timer" aria-label="Elapsed">{clock}</span>
@@ -101,7 +101,7 @@ export function RecordingScreen({ meeting, live, elapsedMs, model, speakersOn, o
       </div>
 
       {/* desktop header */}
-      <div className="hidden flex-wrap items-end justify-between gap-6 border-b border-[#1A1D21] px-8 pt-7 pb-5 md:flex">
+      <div className="hidden flex-wrap items-end justify-between gap-6 border-b border-divider px-8 pt-7 pb-5 md:flex">
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="font-display text-[30px] font-medium tracking-[-0.02em] break-words">{title}</h1>
           <div className="flex flex-wrap items-center gap-3.5 text-[13px] text-subtle">

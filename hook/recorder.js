@@ -150,6 +150,13 @@ export function useRecorder(meetings) {
     show(r);
   }, []);
 
+  // frees the GPU for local notes; a no-op while recording
+  const release = useCallback(() => {
+    if (rec.current || starting.current || modelRef.current.key == null) return; // key is null once disposed
+    svc.dispose();
+    setM({ state: "idle", percent: null, key: null });
+  }, []);
+
   const { key, ...publicModel } = model;
-  return { model: publicModel, preload, live, elapsedMs, start, pause, resume, toggleMic, stop };
+  return { model: publicModel, preload, release, live, elapsedMs, start, pause, resume, toggleMic, stop };
 }

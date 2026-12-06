@@ -46,12 +46,19 @@ export default function App() {
     if (canPreload()) recorder.preload();
   }, [route.view, notes.busyLocal]);
 
+  // true from the moment write() is called, so two drains in one commit can't cancel each other's job
+  const notesBusy = useRef(false);
+  notesBusy.current = !!notes.writing;
   const writeNextNotes = () => {
     const before = notesQueue.current.length;
-    while (!notes.writing && notesQueue.current.length) {
+    const local = settings.llm.type === "local";
+    // a local notes model waits for the recording to end: one model on the GPU at a time
+    while (!notesBusy.current && !(local && liveId) && notesQueue.current.length) {
       const m = meetings.get(notesQueue.current.shift()); // skips meetings deleted while queued
       if (m?.lines.length) {
+        if (local) recorder.release(); // drop the Ready screen's preloaded speech model
         notes.write(m);
+        notesBusy.current = true;
         break;
       }
     }
@@ -63,7 +70,7 @@ export default function App() {
     queueChanged();
     writeNextNotes();
   };
-  useEffect(writeNextNotes, [notes.writing]);
+  useEffect(writeNextNotes, [notes.writing, liveId]);
 
   // Stop and the browser's "Stop sharing" both end here: once the transcript is final, write the notes
   const prevLiveId = useRef(null);
