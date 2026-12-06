@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { AppHeader } from "@/components/app-header";
 import { MeetingRail } from "@/components/meeting-rail";
 import { ReadyScreen } from "@/components/ready-screen";
 import { RecordingScreen } from "@/components/recording-screen";
+import { ReviewScreen } from "@/components/review-screen";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useMeetings } from "@/hook/meetings.js";
 import { useRecorder } from "@/hook/recorder.js";
@@ -36,6 +37,7 @@ export default function App() {
   // Meeting ids waiting for notes: write() cancels a running job, so a meeting stopped while another's
   // notes stream (API model) waits its turn
   const notesQueue = useRef([]);
+  const [, queueChanged] = useReducer((n) => n + 1, 0); // re-render so Review sees "waiting" ids
   const localQueued = () => notesQueue.current.length > 0 && settings.llm.type === "local";
   const canPreload = () => route.view === "ready" && !notes.busyLocal && !localQueued();
 
@@ -45,10 +47,21 @@ export default function App() {
   }, [route.view, notes.busyLocal]);
 
   const writeNextNotes = () => {
+    const before = notesQueue.current.length;
     while (!notes.writing && notesQueue.current.length) {
       const m = meetings.get(notesQueue.current.shift()); // skips meetings deleted while queued
-      if (m?.lines.length) return notes.write(m);
+      if (m?.lines.length) {
+        notes.write(m);
+        break;
+      }
     }
+    if (notesQueue.current.length !== before) queueChanged();
+  };
+  // Rewrite and Stop both queue: write() would cancel another meeting's running notes
+  const enqueueNotes = (id) => {
+    if (!notesQueue.current.includes(id)) notesQueue.current.push(id);
+    queueChanged();
+    writeNextNotes();
   };
   useEffect(writeNextNotes, [notes.writing]);
 
@@ -58,10 +71,8 @@ export default function App() {
     const prev = prevLiveId.current;
     prevLiveId.current = liveId;
     if (!prev || liveId) return;
-    if (meetings.get(prev)?.lines.length) {
-      notesQueue.current.push(prev);
-      writeNextNotes();
-    } else if (canPreload()) recorder.preload();
+    if (meetings.get(prev)?.lines.length) enqueueNotes(prev);
+    else if (canPreload()) recorder.preload();
   }, [liveId]);
 
   const notesMeeting = notes.busyLocal ? meetings.get(notes.writing.meetingId) : null;
@@ -124,16 +135,20 @@ export default function App() {
         />
       );
     } else {
-      // Task 7 replaces this with the Review screen
-      const finishing = liveId === meeting.id && live.finishing;
+      const id = meeting.id;
       screen = (
-        <div className="p-8">
-          <h1 className="font-display text-3xl font-medium">{meeting.title || "Untitled meeting"}</h1>
-          {finishing && <p className="mt-2 text-subtle">Finishing transcript…</p>}
-          <div className="mt-6 flex flex-col gap-2 text-body">
-            {meeting.lines.map((l) => <p key={l.id}>{l.text}</p>)}
-          </div>
-        </div>
+        <ReviewScreen
+          key={id}
+          meeting={meeting}
+          finishing={liveId === id && live.finishing}
+          writing={notes.writing?.meetingId === id ? notes.writing.phase : null}
+          queued={notesQueue.current.includes(id)}
+          notesError={notes.error?.meetingId === id ? notes.error.message : null}
+          elsewhere={meeting.status === "recording" && liveId !== id}
+          onUpdate={(fn, opts) => meetings.update(id, fn, opts)}
+          onRewrite={() => enqueueNotes(id)}
+          onCancelNotes={notes.cancel}
+        />
       );
     }
   } else {
