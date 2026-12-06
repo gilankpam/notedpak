@@ -6,6 +6,7 @@ import {
   env
 } from "@huggingface/transformers";
 import { getAsrModel, maxNewTokens } from "../lib/asr-models.js";
+import { loadErrorMessage } from "../lib/offline.js";
 import { createSpeakerGrouper } from "../lib/speakers.js";
 
 env.allowLocalModels = false;
@@ -207,7 +208,7 @@ async function load({ modelName, enableDiarization, loadId } = null) {
       processAudioQueue();
     }
   } catch (error) {
-    self.postMessage({ status: "error", loadId, error: `Model load/warmup failed: ${error.message}`, stack: error.stack });
+    self.postMessage({ status: "error", loadId, error: `Model load/warmup failed: ${loadErrorMessage(error, navigator.onLine)}`, stack: error.stack });
   }
 }
 

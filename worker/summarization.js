@@ -1,5 +1,6 @@
 /* eslint-disable no-restricted-globals */
 import { AutoTokenizer, AutoModelForCausalLM, TextStreamer, env } from "@huggingface/transformers";
+import { loadErrorMessage } from "../lib/offline.js";
 import { getNotesModel, tooLongMessage } from "../lib/notes-models.js";
 
 env.allowLocalModels = false;
@@ -201,7 +202,7 @@ async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) 
     await model.generate({ ...inputs, do_sample: false, max_new_tokens: 2048, streamer });
     self.postMessage({ status: "summarizing_complete" });
   } catch (e) {
-    self.postMessage({ status: "error", type: "summarization_error", data: e.toString() });
+    self.postMessage({ status: "error", type: "summarization_error", data: navigator.onLine ? e.toString() : loadErrorMessage(e, false) });
   }
 }
 

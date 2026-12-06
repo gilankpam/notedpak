@@ -61,9 +61,9 @@ export class AudioService {
       // start inside MicVAD.new so start-up failures (worklet load) reject here, not unhandled
       startOnLoad: true,
       audioContext: this.audioContext,
-      // pinned to installed versions; bump together with vad-web
-      baseAssetPath: "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/",
-      onnxWASMBasePath: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/",
+      // same-origin copies made by vite.config.js, so recording works offline
+      baseAssetPath: `${import.meta.env.BASE_URL}vad/`,
+      onnxWASMBasePath: `${import.meta.env.BASE_URL}vad/`,
       positiveSpeechThreshold: 0.7,
       negativeSpeechThreshold: 0.55,
       // v6 frames are 32 ms: 9 / 3 / 6 frames
