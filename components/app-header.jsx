@@ -1,4 +1,4 @@
-import { Lock, Menu, Settings } from "lucide-react";
+import { Menu, Settings } from "lucide-react";
 
 // The design's waveform; lucide's AudioLines has different bars
 export const Waveform = (props) => (
@@ -21,10 +21,6 @@ export function AppHeader({ onMenu }) {
         <span className="font-display text-[17px] font-semibold tracking-[-0.01em]">notedpak</span>
       </a>
       <div className="flex-1" />
-      <div className="hidden items-center gap-2 rounded-full border border-input px-3 py-1.5 text-[12.5px] text-subtle sm:flex">
-        <Lock className="size-3.5" aria-hidden="true" />
-        Transcribed in your browser
-      </div>
       <a href="#/settings" aria-label="Settings" className={iconButton}>
         <Settings className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
       </a>
