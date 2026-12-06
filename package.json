@@ -2,11 +2,13 @@
   "name": "noted",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "deploy": "gh-pages -d out"
+    "deploy": "gh-pages -d out",
+    "test": "node --test 'lib/*.test.mjs'"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
