@@ -7,7 +7,6 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "deploy": "gh-pages -d out",
     "test": "node --test 'lib/*.test.mjs'"
   },
   "dependencies": {
@@ -22,7 +21,6 @@
     "@ricky0123/vad-web": "^0.0.31",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "gh-pages": "^6.3.0",
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
