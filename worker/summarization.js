@@ -42,17 +42,17 @@ const systemPrompt = "You are a helpful meeting summarization assistant. Provide
 function getUserMessage(meetingTitle, transcriptionText) {
   let userMsg = `Summarize the following meeting transcript concisely, focusing on key decisions, action items, and important discussions. Current time is ${new Date()}`;
   if (meetingTitle && meetingTitle.trim() !== "") {
-    userMsg += `The title of this meeting is "${meetingTitle}".`;
+    userMsg += `\nThe title of this meeting is "${meetingTitle}".`;
   }
   userMsg += `
-Structure the summary with the following sections:
-1. Meeting Overview: Date, attendees, and primary objective.
-2. Key Discussion Points: Bullet points of major topics covered (limit to 3-5).
-3. Decisions Made: Clear outcomes or resolutions agreed upon.
-4. Action Items: Specific tasks, assigned owners, and deadlines (if mentioned).
-5. Next Steps: Any follow-up meetings or pending discussions.
+Write the notes in markdown with exactly these headings, in this order:
+## Overview
+## Decisions
+## Action items
+## Next steps
 
-Maintain a professional tone, avoid unnecessary details, and ensure clarity.
+Under "## Action items", write each item as "- [ ] task (owner)"; add the owner in parentheses only if the transcript names one.
+Keep it concise and professional; leave out unnecessary details.
 
 Here is the transcript:
 "${transcriptionText}"`;
@@ -70,6 +70,7 @@ class SummarizationPipeline {
 
   static async getInstance(progress_callback = null, model_id) {
     // Check for WebGPU availability before attempting to load the local model
+    let dtype = "q4f16";
     if (typeof navigator !== 'undefined' && navigator.gpu) {
       try {
         const adapter = await navigator.gpu.requestAdapter();
@@ -78,6 +79,7 @@ class SummarizationPipeline {
           self.postMessage({ status: "error", type: "webgpu_unavailable", data: errorMsg });
           throw new Error(errorMsg);
         }
+        if (!adapter.features.has("shader-f16")) dtype = "q4"; // q4f16 needs f16 shaders; without them ORT fails (e.g. on Gather)
       } catch (e) {
         const errorMsg = `Error requesting WebGPU adapter: ${e.message}. Local model disabled.`;
         self.postMessage({ status: "error", type: "webgpu_unavailable", data: errorMsg });
@@ -103,7 +105,7 @@ class SummarizationPipeline {
 
     if (!this.model) {
       this.model = await AutoModelForCausalLM.from_pretrained(model_id, {
-        dtype: "q4f16", // Using quantization for better performance
+        dtype,
         device: "webgpu", // This will now only be attempted if WebGPU is available
         progress_callback,
       });
@@ -416,6 +418,7 @@ self.addEventListener("message", async (e) => {
 
     case "summarize":
       stopping_criteria.reset();
+      past_key_values_cache = null; // each summary is a new conversation; a reused cache would truncate the prompt
       generateSummary(data); 
       break;
 

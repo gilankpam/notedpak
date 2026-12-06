@@ -9,6 +9,11 @@ export class AudioService {
     this.micAudioSourceNode = null;
     this.mixedStreamDestinationNode = null;
     this.vad = null;
+    this.onCaptureEnded = null;
+  }
+
+  get micOnly() {
+    return !navigator.mediaDevices?.getDisplayMedia;
   }
 
   async setupVAD(onSpeechStart, onSpeechEnd) {
@@ -26,8 +31,13 @@ export class AudioService {
 
       let stream = await this.getMicStream();
 
-      if (navigator.mediaDevices?.getDisplayMedia) {
+      if (!this.micOnly) {
         const mediaStream = await this.getScreenStream();
+        if (mediaStream.getAudioTracks().length === 0) {
+          this.stopAllStreams();
+          return 'no-tab-audio';
+        }
+        this.watchCaptureEnded(mediaStream);
         stream = this.createMixedStream(audioContext, mediaStream, stream);
       }
 
@@ -48,19 +58,32 @@ export class AudioService {
         minSpeechMs: 288,
         preSpeechPadMs: 96,
         redemptionMs: 192,
+        submitUserSpeechOnPause: true, // pause/stop hand over the speech in progress instead of dropping it
         onSpeechStart,
         onSpeechEnd
       });
 
-      return true;
+      return 'ok';
     } catch (error) {
+      // also covers the user cancelling the picker; don't leave the mic or context open
+      this.stopAllStreams();
       if (error.name === "NotAllowedError") {
         console.info('Screen share or mic is not allowed');
-      } else {
-        throw error
+        return 'denied';
       }
-      return false;
+      throw error;
     }
+  }
+
+  // "Stop sharing" ends the display tracks; our own track.stop() does not fire 'ended'.
+  watchCaptureEnded(stream) {
+    let fired = false;
+    const onEnded = () => {
+      if (fired) return;
+      fired = true;
+      this.onCaptureEnded?.();
+    };
+    stream.getTracks().forEach(track => track.addEventListener('ended', onEnded));
   }
 
   async getScreenStream() {
@@ -134,8 +157,9 @@ export class AudioService {
     return enabled;
   }
 
+  // resolves after any speech in progress has reached onSpeechEnd
   pauseVAD() {
-    if (this.vad) this.vad.pause();
+    return this.vad?.pause();
   }
 
   resumeVAD() {

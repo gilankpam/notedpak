@@ -1,422 +1,197 @@
-import { useState, useEffect } from "react";
-import ReactMarkdown from "react-markdown"; // Import ReactMarkdown
-import { SettingsDialog } from "@/components/settings-dialog";
-import { useTranscription } from "@/hook/transcription";
-import { useSummarization } from "@/hook/summarization";
+import { useEffect, useReducer, useRef, useState } from "react";
+import { AppHeader } from "@/components/app-header";
+import { MeetingRail } from "@/components/meeting-rail";
+import { ReadyScreen } from "@/components/ready-screen";
+import { RecordingScreen } from "@/components/recording-screen";
+import { ReviewScreen } from "@/components/review-screen";
+import { SettingsScreen } from "@/components/settings-screen";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { useMeetings } from "@/hook/meetings.js";
+import { useRecorder } from "@/hook/recorder.js";
+import { useNotes } from "@/hook/notes.js";
+import { parseHash, meetingHash } from "@/lib/route.js";
+import { loadSettings } from "@/lib/settings.js";
 
-export default function Page() {
-  const {
-    isTranscribing,
-    transcription,
-    modelReady,
-    isMicMuted,
-    isPaused: isTranscriptionPaused,
-    modelLoadingProgress,
-    isStarting,
-    handleStartTranscription,
-    handleStopTranscription,
-    handlePauseTranscription,
-    handleResumeTranscription,
-    handleToggleMic,
-  } = useTranscription();
+const micOnly = typeof navigator !== "undefined" && !navigator.mediaDevices?.getDisplayMedia;
 
-  const {
-    summaryText,
-    isSummarizing,
-    summarizationModelReady,
-    summarizationModelLoadingProgress,
-    summarizationState,
-    isLoadingSummarizationModel,
-    handleStartSummarization,
-    interruptSummarization,
-  } = useSummarization();
+export default function App() {
+  const meetings = useMeetings();
+  const recorder = useRecorder(meetings);
+  const notes = useNotes(meetings);
+  const [route, setRoute] = useState(() => parseHash(location.hash));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [startError, setStartError] = useState(null);
+  const settings = loadSettings(); // read per render so changes made in Settings show on return
 
-  const [meetingTitle, setMeetingTitle] = useState("");
-  const [editableTranscription, setEditableTranscription] = useState("");
-  const [copySuccess, setCopySuccess] = useState(false);
+  const backHash = useRef("#/"); // last non-settings hash, where Settings returns to
+  if (route.view !== "settings") backHash.current = location.hash || "#/";
 
-  const handleStartRecording = async () => {
-    await handleStartTranscription();
-  };
-
-  const handlePauseOrResumeRecording = () => {
-    if (isTranscriptionPaused) {
-      handleResumeTranscription();
-    } else {
-      handlePauseTranscription();
-    }
-  };
-
-  const handleStopRecording = () => {
-    handleStopTranscription();
-    if (isSummarizing) {
-      interruptSummarization();
-    }
-  };
-
-  const handleEnhanceTranscription = async () => {
-    if (
-      !editableTranscription.trim() ||
-      isSummarizing ||
-      isLoadingSummarizationModel
-    )
-      return;
-    await handleStartSummarization(editableTranscription, meetingTitle);
-  };
-  
   useEffect(() => {
-    setEditableTranscription(transcription);
-  }, [transcription]);
+    const onHash = () => {
+      setRoute(parseHash(location.hash));
+      setMenuOpen(false);
+    };
+    addEventListener("hashchange", onHash);
+    return () => removeEventListener("hashchange", onHash);
+  }, []);
 
-  const handleCopyMarkdown = async () => {
-    if (!summaryText) return;
+  const live = recorder.live;
+  const liveId = live?.meetingId ?? null;
 
-    try {
-      await navigator.clipboard.writeText(summaryText);
-      setCopySuccess(true);
-      setTimeout(() => setCopySuccess(false), 2000);
-    } catch (err) {
-      console.error("Failed to copy text: ", err);
+  // Meeting ids waiting for notes: write() cancels a running job, so a meeting stopped while another's
+  // notes stream (API model) waits its turn
+  const notesQueue = useRef([]);
+  const [, queueChanged] = useReducer((n) => n + 1, 0); // re-render so Review sees "waiting" ids
+  const localQueued = () => notesQueue.current.length > 0 && settings.llm.type === "local";
+  const canPreload = () => route.view === "ready" && !notes.busyLocal && !localQueued();
+
+  // busyLocal going false re-triggers this once local notes finish
+  useEffect(() => {
+    if (canPreload()) recorder.preload();
+  }, [route.view, notes.busyLocal]);
+
+  // true from the moment write() is called, so two drains in one commit can't cancel each other's job
+  const notesBusy = useRef(false);
+  notesBusy.current = !!notes.writing;
+  const writeNextNotes = () => {
+    const before = notesQueue.current.length;
+    const local = settings.llm.type === "local";
+    // a local notes model waits for the recording to end: one model on the GPU at a time
+    while (!notesBusy.current && !(local && liveId) && notesQueue.current.length) {
+      const m = meetings.get(notesQueue.current.shift()); // skips meetings deleted while queued
+      if (m?.lines.length) {
+        if (local) recorder.release(); // drop the Ready screen's preloaded speech model
+        notes.write(m);
+        notesBusy.current = true;
+        break;
+      }
     }
+    if (notesQueue.current.length !== before) queueChanged();
   };
+  // Rewrite and Stop both queue: write() would cancel another meeting's running notes
+  const enqueueNotes = (id) => {
+    if (!notesQueue.current.includes(id)) notesQueue.current.push(id);
+    queueChanged();
+    writeNextNotes();
+  };
+  useEffect(writeNextNotes, [notes.writing, liveId]);
+
+  // Stop and the browser's "Stop sharing" both end here: once the transcript is final, write the notes
+  const prevLiveId = useRef(null);
+  useEffect(() => {
+    const prev = prevLiveId.current;
+    prevLiveId.current = liveId;
+    if (!prev || liveId) return;
+    if (meetings.get(prev)?.lines.length) enqueueNotes(prev);
+    else if (canPreload()) recorder.preload();
+  }, [liveId]);
+
+  const notesMeeting = notes.busyLocal ? meetings.get(notes.writing.meetingId) : null;
+  const startBlocked = live
+    ? "A meeting is recording"
+    : notes.busyLocal
+      ? `Finishing notes for ${notesMeeting?.title || "Untitled meeting"}`
+      : null;
+
+  const onStart = async (title) => {
+    setStartError(null);
+    const res = await recorder.start(title);
+    if (res.error) setStartError(res.error);
+    else location.hash = meetingHash(res.id);
+  };
+
+  const onDelete = (id) => {
+    if (notes.writing?.meetingId === id) notes.cancel();
+    meetings.remove(id);
+    if (route.id === id) location.hash = "#/";
+  };
+
+  const activeId = route.view === "meeting" ? route.id : route.view === "ready" ? null : undefined;
+  const rail = (
+    <MeetingRail
+      meetings={meetings.meetings}
+      activeId={activeId}
+      liveId={liveId}
+      canStartNew={!live}
+      onDelete={onDelete}
+      onNavigate={() => setMenuOpen(false)}
+    />
+  );
+
+  const settingsView = route.view === "settings";
+  let screen;
+  if (route.view === "settings") {
+    screen = <SettingsScreen onDone={() => (location.hash = backHash.current)} />;
+  } else if (route.view === "meeting") {
+    const meeting = meetings.meetings.find((m) => m.id === route.id);
+    if (!meeting) {
+      screen = meetings.loaded && <p className="p-8 text-subtle">This meeting isn't saved in this browser.</p>;
+    } else if (liveId === meeting.id && !live.finishing) {
+      screen = (
+        <RecordingScreen
+          meeting={meeting}
+          live={live}
+          elapsedMs={recorder.elapsedMs}
+          model={recorder.model}
+          speakersOn={live.diarize}
+          onPause={recorder.pause}
+          onResume={recorder.resume}
+          onToggleMic={recorder.toggleMic}
+          onStop={recorder.stop}
+          onRetry={recorder.retry}
+        />
+      );
+    } else {
+      const id = meeting.id;
+      screen = (
+        <ReviewScreen
+          key={id}
+          meeting={meeting}
+          finishing={liveId === id && live.finishing}
+          writing={notes.writing?.meetingId === id ? notes.writing.phase : null}
+          queued={notesQueue.current.includes(id)}
+          notesError={notes.error?.meetingId === id ? notes.error.message : null}
+          elsewhere={meeting.status === "recording" && liveId !== id}
+          onUpdate={(fn, opts) => meetings.update(id, fn, opts)}
+          onRewrite={() => enqueueNotes(id)}
+          onCancelNotes={notes.cancel}
+        />
+      );
+    }
+  } else {
+    screen = (
+      <ReadyScreen
+        model={recorder.model}
+        settings={settings}
+        micOnly={micOnly}
+        startBlocked={startBlocked}
+        startError={startError}
+        onStart={onStart}
+      />
+    );
+  }
 
   return (
-    <div className="w-full min-h-screen bg-white dark:bg-black transition-colors duration-200 p-6">
-      {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-3xl md:text-4xl font-bold text-gray-900 dark:text-gray-100 mb-2">
-          Meeting Transcription and Stuff
-        </h1>
-        <p className="text-lg text-gray-600 dark:text-gray-400">
-          Record, transcribe, and enhance your meeting conversations
-        </p>
-      </div>
-
-      {/* Main Content - Two Column Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 h-[calc(100vh-200px)]">
-        {/* Left Column - Transcription and Controls */}
-        <div className="flex flex-col space-y-6">
-          {/* Control Buttons */}
-          <div className="bg-gray-50 dark:bg-gray-900 rounded-lg p-6">
-            {/* Meeting Title Input */}
-            <div className="mb-6">
-              {" "}
-              {/* Increased mb for spacing */}
-              <label
-                htmlFor="meeting-title"
-                className="block text-lg font-medium text-gray-700 dark:text-gray-300 mb-2"
-              >
-                Meeting Title
-              </label>
-              <input
-                id="meeting-title"
-                type="text"
-                value={meetingTitle}
-                onChange={(e) => setMeetingTitle(e.target.value)}
-                placeholder="Enter meeting title (e.g., Weekly Team Standup)"
-                className="w-full px-4 py-3 text-lg border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
-            </div>
-
-            <div className="flex flex-wrap gap-3">
-              <button
-                onClick={
-                  isTranscribing
-                    ? handlePauseOrResumeRecording
-                    : handleStartRecording
-                }
-                disabled={isStarting} // Only disable if actively starting; model readiness handled by click
-                className={`px-6 py-3 text-white rounded-lg font-medium transition-colors duration-200 flex items-center gap-2 ${
-                  isStarting
-                    ? "bg-gray-500 cursor-not-allowed" // Disabled/loading appearance
-                    : !isTranscribing
-                      ? "bg-green-600 hover:bg-green-700"
-                      : isTranscriptionPaused
-                        ? "bg-green-600 hover:bg-green-700" // Resume button
-                        : "bg-yellow-600 hover:bg-yellow-700" // Pause button
-                }`}
-              >
-                {isStarting ? (
-                  <div className="w-3 h-3 bg-white animate-pulse"></div>
-                ) : !isTranscribing || isTranscriptionPaused ? (
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="w-4 h-4 fill-white"
-                    xmlns="http://www.w3.org/2000/svg"
-                  >
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                ) : (
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="w-4 h-4 fill-white"
-                    xmlns="http://www.w3.org/2000/svg"
-                  >
-                    <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
-                  </svg>
-                )}
-                {isStarting
-                  ? "Starting..." // Generic starting message
-                  : !isTranscribing
-                    ? "Start Recording" // Always "Start Recording" if not transcribing and not starting
-                    : isTranscriptionPaused
-                      ? "Resume"
-                      : "Pause"}
-              </button>
-
-              <button
-                onClick={handleStopRecording}
-                disabled={!isTranscribing}
-                className="px-6 py-3 bg-red-600 hover:bg-red-700 disabled:bg-gray-400 text-white rounded-lg font-medium transition-colors duration-200 flex items-center gap-2"
-              >
-                <div className="w-3 h-3 bg-white"></div>
-                Stop Recording
-              </button>
-
-              <button
-                onClick={handleToggleMic}
-                disabled={!isTranscribing || isStarting}
-                className={`px-6 py-3 text-white rounded-lg font-medium transition-colors duration-200 flex items-center gap-2 ${
-                  !isTranscribing || isStarting
-                    ? "bg-gray-400 cursor-not-allowed"
-                    : isMicMuted
-                      ? "bg-blue-600 hover:bg-blue-700" // Unmute mic button
-                      : "bg-orange-500 hover:bg-orange-600" // Mute mic button (changed to orange for distinction)
-                }`}
-                title={
-                  !isTranscribing
-                    ? "Start recording to control mic"
-                    : isMicMuted
-                      ? "Unmute Microphone"
-                      : "Mute Microphone"
-                }
-              >
-                {isMicMuted ? (
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    strokeWidth={1.5}
-                    stroke="currentColor"
-                    className="w-5 h-5"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z"
-                    />
-
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="m3 3 18 18"
-                    />
-                  </svg>
-                ) : (
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    strokeWidth={1.5}
-                    stroke="currentColor"
-                    className="w-5 h-5"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z"
-                    />
-                  </svg>
-                )}
-              </button>
-
-              <SettingsDialog />
-            </div>
-
-            {/* Status Indicator */}
-            <div className="mt-4">
-              <div className="flex items-center gap-2">
-                <div
-                  className={`w-3 h-3 rounded-full ${
-                    isTranscribing
-                      ? isTranscriptionPaused
-                        ? "bg-yellow-500" // Paused
-                        : "bg-green-500 animate-pulse" // Recording
-                      : modelReady
-                        ? "bg-gray-400" // Ready
-                        : "bg-blue-500 animate-pulse" // Loading model
-                  }`}
-                ></div>
-                <span className="text-sm text-gray-600 dark:text-gray-400">
-                  {isStarting
-                    ? modelLoadingProgress || "Loading model..."
-                    : isTranscribing
-                      ? isTranscriptionPaused
-                        ? `Recording Paused (Mic: ${isMicMuted ? "Muted" : "On"})`
-                        : `Recording Active (Mic: ${isMicMuted ? "Muted" : "On"})`
-                      : modelReady
-                        ? "Ready to Record"
-                        : "Click Start to Record"}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Transcription Area */}
-          <div className="flex-1 bg-gray-50 dark:bg-gray-900 rounded-lg p-6">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
-                Live Transcription
-              </h2>
-              <button
-                onClick={
-                  isSummarizing
-                    ? interruptSummarization
-                    : handleEnhanceTranscription
-                }
-                disabled={
-                  !editableTranscription.trim() ||
-                  isTranscribing ||
-                  (!isSummarizing && isLoadingSummarizationModel) // Disable if model is loading and not already summarizing
-                }
-                className={`px-4 py-2 text-white rounded-lg font-medium transition-colors duration-200 ${
-                  isSummarizing
-                    ? "bg-red-600 hover:bg-red-700" // "Cancel" style
-                    : isLoadingSummarizationModel
-                      ? "bg-gray-400 cursor-not-allowed" // Disabled/loading model style
-                      : "bg-blue-600 hover:bg-blue-700" // "Enhance" style
-                } disabled:bg-gray-400`}
-              >
-                {isSummarizing
-                  ? "Cancel Summarization"
-                  : isLoadingSummarizationModel
-                    ? "Loading Model..."
-                    : "Enhance Transcription"}
-              </button>
-            </div>
-            <div className="h-full min-h-[300px] bg-white dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
-              <textarea
-                value={editableTranscription}
-                onChange={(e) => setEditableTranscription(e.target.value)}
-                placeholder="Transcription will appear here as you speak..."
-                className="w-full h-full resize-none border-none outline-hidden bg-transparent text-gray-900 dark:text-gray-100 text-sm leading-relaxed"
-              />
-            </div>
-          </div>
+    <div className="flex h-dvh flex-col">
+      {!settingsView && <AppHeader onMenu={() => setMenuOpen(true)} />}
+      {meetings.saveError && (
+        <div role="alert" className="border-b border-border bg-badge px-5 py-2.5 text-[13px] text-badge-foreground">
+          {meetings.saveError}
         </div>
-
-        {/* Right Column - Enhancement Output */}
-        <div className="flex flex-col">
-          <div className="bg-gray-50 dark:bg-gray-900 rounded-lg p-6 h-full">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
-                Meeting Enhancement
-              </h2>
-              <button
-                onClick={handleCopyMarkdown}
-                disabled={!summaryText}
-                className={`px-4 py-2 text-white rounded-lg font-medium transition-colors duration-200 flex items-center gap-2 ${
-                  !summaryText
-                    ? "bg-gray-400 cursor-not-allowed"
-                    : copySuccess
-                      ? "bg-green-600"
-                      : "bg-gray-600 hover:bg-gray-700"
-                }`}
-                title="Copy markdown text to clipboard"
-              >
-                {copySuccess ? (
-                  <>
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      strokeWidth={1.5}
-                      stroke="currentColor"
-                      className="w-4 h-4"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M4.5 12.75l6 6 9-13.5"
-                      />
-                    </svg>
-                    Copied!
-                  </>
-                ) : (
-                  <>
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      strokeWidth={1.5}
-                      stroke="currentColor"
-                      className="w-4 h-4"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M15.666 3.888A2.25 2.25 0 0013.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 01-.75.75H9a.75.75 0 01-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 011.927-.184"
-                      />
-                    </svg>
-                    Copy Markdown
-                  </>
-                )}
-              </button>
-            </div>
-            <div className="h-full min-h-[400px] bg-white dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700 overflow-y-auto flex flex-col">
-              {(isLoadingSummarizationModel && !isSummarizing) ||
-              (isSummarizing && summarizationState === "thinking") ? (
-                // Centered spinner for initial model loading or "thinking" state
-                <div className="flex items-center justify-center h-full">
-                  <div className="text-center">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
-                    <p className="text-gray-600 dark:text-gray-400">
-                      {isSummarizing && summarizationState === "thinking"
-                        ? "Thinking..."
-                        : "Loading summarization model..."}
-                    </p>
-                    {isSummarizing && summarizationState === "thinking" && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                        The model is processing the information.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                // Display area for summary text (streaming or complete) or placeholder
-                <>
-                  <div
-                    className="grow text-gray-900 dark:text-gray-100 text-sm leading-relaxed prose dark:prose-invert" // Added prose classes for markdown styling
-                  >
-                    {summaryText ? (
-                      <ReactMarkdown>{summaryText}</ReactMarkdown>
-                    ) : (
-                      !isSummarizing &&
-                      !isLoadingSummarizationModel && (
-                        <div className="flex items-center justify-center h-full">
-                          <p className="text-gray-500 dark:text-gray-400 text-center">
-                            {summarizationModelLoadingProgress &&
-                            !summarizationModelReady &&
-                            !isLoadingSummarizationModel
-                              ? summarizationModelLoadingProgress // Show error if loading failed
-                              : "Enhanced transcription will appear here after processing."}
-                            <br />
-                            {!summarizationModelLoadingProgress && (
-                              <span className="text-sm">
-                                Click "Enhance Transcription" to get started.
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                      )
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+      )}
+      <div className="flex min-h-0 flex-1">
+        {!settingsView && <aside className="hidden w-60 flex-none overflow-y-auto border-r border-border md:block">{rail}</aside>}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">{screen}</main>
       </div>
+      <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
+        <DialogContent
+          aria-describedby={undefined}
+          className="top-0 left-0 h-dvh w-[300px] max-w-[85vw] translate-x-0 translate-y-0 gap-0 overflow-y-auto border-r border-border bg-panel p-0 pt-12 sm:rounded-none"
+        >
+          <DialogTitle className="sr-only">Meetings</DialogTitle>
+          {rail}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

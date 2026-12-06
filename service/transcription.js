@@ -1,18 +1,14 @@
-// Define model state enum
+// Wraps the transcription worker: speech can be sent while the model loads and is processed in order.
 export class TranscriptionService {
-  static MODEL_STATE_ENUM = {
-    UNLOADED: 'unloaded',
-    LOADING: 'loading',
-    READY: 'ready',
-    ERROR: 'error'
-  };
-
   constructor() {
     this.worker = null;
-    this.modelState = TranscriptionService.MODEL_STATE_ENUM.UNLOADED;
-    this.onUpdateCallback = null;
-    this.onLoadProgressCallback = null;
-    this.lastSpeakerId = null;
+    this.loadKey = null;
+    this.loadPromise = null;
+    this.loading = false;
+    this.settleLoad = null; // { resolve, reject }
+    this.onProgress = null;
+    this.drainWaiters = [];
+    this.onSegment = null;
   }
 
   _initializeWorker() {
@@ -21,134 +17,101 @@ export class TranscriptionService {
     });
 
     this.worker.onmessage = (event) => {
-      const { status, output, speaker_id, error, stack } = event.data;
+      const { status, output, speaker_id, error, stack, loadId } = event.data;
 
       switch (status) {
-        case 'progress':
-          this.modelState = TranscriptionService.MODEL_STATE_ENUM.LOADING;
-          if (this.onLoadProgressCallback) {
-            this.onLoadProgressCallback(event.data);
-          }
-          break;
         case 'ready':
-          this.modelState = TranscriptionService.MODEL_STATE_ENUM.READY;
-          if (this.onLoadProgressCallback) {
-            this.onLoadProgressCallback({ status: TranscriptionService.MODEL_STATE_ENUM.READY });
-          }
-          break;
-        case 'start':
-          if (this.onUpdateCallback) {
-            this.onUpdateCallback({ type: 'start' });
-          }
+          if (loadId !== this.loadId) break; // a superseded load finishing
+          this.loading = false;
+          this.onProgress?.({ status: 'ready' });
+          this.settleLoad?.resolve();
           break;
         case 'update':
-          if (this.onUpdateCallback && typeof output === 'string') {
-            if (output.trim() === "") return;
-            
-            let outputText = output.trim();
-            if (speaker_id !== null && this.lastSpeakerId !== speaker_id) {
-              outputText = `\nSPEAKER_${speaker_id}: ${outputText}`;
-              this.lastSpeakerId = speaker_id;
-            }
-
-            this.onUpdateCallback({
-              type: 'update',
-              text: outputText,
-            });
+          // passed through unchanged: tokens carry their leading spaces; the assembler trims the line
+          if (typeof output === 'string' && output !== '') {
+            this.onSegment?.({ type: 'chunk', text: output, speaker: speaker_id });
           }
+          break;
+        case 'segment_end':
+          this.onSegment?.({ type: 'end' });
+          break;
+        case 'drained':
+          this._resolveDrains();
           break;
         case 'error':
-          this.modelState = TranscriptionService.MODEL_STATE_ENUM.ERROR;
           console.error('Error from worker:', error, stack);
-          
-          if (this.onLoadProgressCallback && (this.modelState !== TranscriptionService.MODEL_STATE_ENUM.READY)) {
-            this.onLoadProgressCallback({ status: TranscriptionService.MODEL_STATE_ENUM.ERROR, error: error });
-          } else if (this.onUpdateCallback) {
-            this.onUpdateCallback({ type: 'error', message: `Transcription error: ${error}` });
+          if (loadId !== undefined) {
+            if (loadId === this.loadId) this._failLoad(new Error(error), { status: 'error', error });
+          } else {
+            this.onSegment?.({ type: 'error', message: `Transcription error: ${error}` });
           }
           break;
+        default:
+          // progress events from model downloads
+          this.onProgress?.(event.data);
       }
     };
 
     this.worker.onerror = (err) => {
       console.error('Unhandled error in transcription worker:', err);
-      this.modelState = TranscriptionService.MODEL_STATE_ENUM.ERROR;
-      
-      if (this.onLoadProgressCallback) {
-        this.onLoadProgressCallback({ status: TranscriptionService.MODEL_STATE_ENUM.ERROR, error: err });
-      } else if (this.onUpdateCallback) {
-        this.onUpdateCallback({ type: 'error', message: `Worker error: ${err.message}` });
+      if (this.loading) {
+        this._failLoad(new Error(err.message || 'Worker error'), { status: 'error', error: err.message });
+      } else {
+        this.onSegment?.({ type: 'error', message: `Worker error: ${err.message}` });
       }
     };
   }
 
-  async loadModel(progressCb, modelId = null, enableDiarization = false) {
-    this.onLoadProgressCallback = progressCb;
+  // Queued audio stays in the worker so a retry can still process it.
+  _failLoad(error, event) {
+    this.loading = false;
+    this.loadPromise = null;
+    this.loadKey = null;
+    this.onProgress?.(event);
+    this._resolveDrains();
+    this.settleLoad?.reject(error);
+  }
 
-    // Initialize worker only when needed and in browser environment
-    if (!this.worker && typeof Worker !== 'undefined') {
-      this._initializeWorker();
-    }
+  _resolveDrains() {
+    this.drainWaiters.splice(0).forEach((resolve) => resolve());
+  }
 
-    return new Promise((resolve, reject) => {
-      const originalCb = this.onLoadProgressCallback;
-      this.onLoadProgressCallback = (data) => {
-        if (originalCb) originalCb(data);
-        if (data.status === TranscriptionService.MODEL_STATE_ENUM.READY) {
-          resolve(true);
-        } else if (data.error) {
-          reject(new Error(data.status));
-        }
-      };
+  load(modelId, enableDiarization, onProgress) {
+    const key = `${modelId}|${!!enableDiarization}`;
+    this.onProgress = onProgress ?? null;
+    if (this.loadPromise && this.loadKey === key) return this.loadPromise;
+    if (this.loadPromise) this.dispose();
 
-      if (this.modelState === TranscriptionService.MODEL_STATE_ENUM.READY) {
-        this.onLoadProgressCallback({ status: TranscriptionService.MODEL_STATE_ENUM.READY });
-        resolve(true);
-        return;
-      }
-      if (this.modelState === TranscriptionService.MODEL_STATE_ENUM.LOADING) {
-        this.onLoadProgressCallback({ status: TranscriptionService.MODEL_STATE_ENUM.LOADING });
-        resolve(false);
-        return;
-      }
+    if (!this.worker) this._initializeWorker();
+    this.loadKey = key;
+    this.loadId = (this.loadId ?? 0) + 1;
+    this.loading = true;
+    this.loadPromise = new Promise((resolve, reject) => {
+      this.settleLoad = { resolve, reject };
+    });
+    this.worker.postMessage({ type: 'load', data: { modelName: modelId, enableDiarization, loadId: this.loadId } });
+    return this.loadPromise;
+  }
 
-      this.modelState = TranscriptionService.MODEL_STATE_ENUM.LOADING;
-      this.worker.postMessage({ type: 'load', data: { modelName: modelId, enableDiarization } });
+  send(audio) {
+    this.worker.postMessage({ type: 'generate', data: { audio, language: 'en' } }, [audio.buffer]);
+  }
+
+  drain() {
+    // nothing will be processed unless a load is in progress or done
+    if (!this.worker || !this.loadPromise) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.drainWaiters.push(resolve);
+      this.worker.postMessage({ type: 'drain' });
     });
   }
 
-  processAudio(audio, language, callback) {
-    if (typeof Worker === 'undefined') {
-      console.error('Worker not available in this environment');
-      if (callback) callback({ type: 'error', message: 'Worker not available in this environment' });
-      return;
-    }
-    
-    if (this.modelState !== TranscriptionService.MODEL_STATE_ENUM.READY) {
-      console.warn('Model not ready or worker not initialized.');
-      if (callback) callback({ type: 'error', message: 'Model not ready.' });
-      return;
-    }
-    
-    this.onUpdateCallback = callback;
-    
-    this.worker.postMessage({
-      type: 'generate',
-      data: {
-        audio: audio,
-        language: language || 'en',
-      }
-    }, [audio.buffer]);
-  }
-
-  get modelReady() {
-    return this.modelState === TranscriptionService.MODEL_STATE_ENUM.READY;
-  }
-
   dispose() {
-    if (this.worker) {
-      this.worker.postMessage({ type: 'unload' });
-    }
-    this.modelState = TranscriptionService.MODEL_STATE_ENUM.UNLOADED;
+    this.worker?.postMessage({ type: 'unload' });
+    if (this.loading) this.settleLoad?.reject(new Error('Load cancelled'));
+    this.loading = false;
+    this.loadPromise = null;
+    this.loadKey = null;
+    this._resolveDrains();
   }
 }
