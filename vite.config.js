@@ -31,8 +31,9 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: "autoUpdate",
-      manifest: { name: "Noted Pak!", short_name: "Noted Pak", theme_color: "#0E0F11", background_color: "#0E0F11", display: "standalone" },
-      workbox: { globPatterns: ["**/*.{js,mjs,css,html,ico,woff2,wasm,onnx}"], globIgnores: ["**/ort-wasm-simd-threaded.asyncify-*.wasm"], maximumFileSizeToCacheInBytes: 64 * 1024 * 1024 },
+      manifest: { name: "notedpak", short_name: "notedpak", theme_color: "#0E0F11", background_color: "#0E0F11", display: "standalone",
+        icons: [192, 512].map((n) => ({ src: `icon-${n}.png`, sizes: `${n}x${n}`, type: "image/png" })) },
+      workbox: { globPatterns: ["**/*.{js,mjs,css,html,svg,png,woff2,wasm,onnx}"], globIgnores: ["**/ort-wasm-simd-threaded.asyncify-*.wasm"], maximumFileSizeToCacheInBytes: 64 * 1024 * 1024 },
     }),
   ],
   resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },

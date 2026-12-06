@@ -122,11 +122,14 @@ export default function App() {
 
   const voiceNames = voices.voices.map((v) => v.name);
   const settingsView = route.view === "settings";
+  const meeting = route.view === "meeting" ? meetings.meetings.find((m) => m.id === route.id) : null;
+  const pageTitle = meeting ? `notedpak - ${meeting.title || "Untitled meeting"}` : "notedpak";
+  useEffect(() => void (document.title = pageTitle), [pageTitle]);
+
   let screen;
   if (route.view === "settings") {
     screen = <SettingsScreen voices={voices} onDone={() => (location.hash = backHash.current)} />;
   } else if (route.view === "meeting") {
-    const meeting = meetings.meetings.find((m) => m.id === route.id);
     if (!meeting) {
       screen = meetings.loaded && <p className="p-8 text-subtle">This meeting isn't saved in this browser.</p>;
     } else if (liveId === meeting.id && !live.finishing) {
