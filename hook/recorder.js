@@ -97,10 +97,10 @@ export function useRecorder(meetings) {
         } else r.assembler.chunk(u.text);
         show(r);
       };
-      const res = await audio.setupVAD(() => {}, (pcm) => {
+      const res = await audio.setupVAD((pcm, from) => {
         if (rec.current !== r) return;
         r.assembler.sent(Math.max(0, elapsed(r) - pcm.length / 16));
-        svc.send(pcm);
+        svc.send(pcm, from === "mic" && !audio.micOnly ? "you" : "other");
       });
       if (res !== "ok") return { error: res };
 
