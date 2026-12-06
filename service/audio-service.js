@@ -1,10 +1,13 @@
 import { MicVAD } from "@ricky0123/vad-web";
+import { createTurnBuffer } from "../lib/turns.js";
 
 export class AudioService {
   constructor() {
     this.mediaStream = null;
     this.userMicStream = null;
     this.vads = [];
+    this.turns = [];
+    this.turnWorker = null;
     this.onCaptureEnded = null;
   }
 
@@ -51,7 +54,24 @@ export class AudioService {
     }
   }
 
+  // resolves true when Smart Turn thinks the speaker finished; on failure or while the model
+  // downloads (timeout), true: send on the VAD pause as before
+  checkTurn(pcm) {
+    this.turnWorker ??= new Worker(new URL("../worker/smart-turn.js", import.meta.url), { type: "module" });
+    return new Promise((resolve) => {
+      setTimeout(() => resolve(true), 1500);
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = ({ data }) => {
+        if (data.error) console.warn("Smart Turn unavailable, sending on VAD pauses:", data.error);
+        resolve(data.complete ?? true);
+      };
+      this.turnWorker.postMessage(pcm, [port2]);
+    });
+  }
+
   newVAD(stream, onSpeechEnd) {
+    const turn = createTurnBuffer({ check: (pcm) => this.checkTurn(pcm), send: onSpeechEnd });
+    this.turns.push(turn);
     return MicVAD.new({
       model: "v6",
       // keep the stream alive across pause (defaults stop tracks and re-request mic only)
@@ -71,13 +91,16 @@ export class AudioService {
       preSpeechPadMs: 96,
       redemptionMs: 192,
       submitUserSpeechOnPause: true, // pause/stop hand over the speech in progress instead of dropping it
-      onSpeechEnd,
+      onSpeechRealStart: turn.speechStart,
+      onSpeechEnd: turn.speechEnd,
     });
   }
 
   destroyVADs() {
     this.vads.forEach((v) => v.destroy());
     this.vads = [];
+    this.turns.forEach((t) => t.flush());
+    this.turns = [];
   }
 
   // "Stop sharing" ends the display tracks; our own track.stop() does not fire 'ended'.
@@ -134,9 +157,9 @@ export class AudioService {
     return enabled;
   }
 
-  // resolves after any speech in progress has reached onSpeechEnd
+  // resolves after any speech in progress, including a held turn, has been sent
   pauseVAD() {
-    return Promise.all(this.vads.map((v) => v.pause()));
+    return Promise.all(this.vads.map((v) => v.pause())).then(() => this.turns.forEach((t) => t.flush()));
   }
 
   resumeVAD() {
