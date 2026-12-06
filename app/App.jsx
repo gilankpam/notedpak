@@ -133,7 +133,7 @@ export default function App() {
           live={live}
           elapsedMs={recorder.elapsedMs}
           model={recorder.model}
-          speakersOn={settings.stt.enableDiarization}
+          speakersOn={live.diarize}
           onPause={recorder.pause}
           onResume={recorder.resume}
           onToggleMic={recorder.toggleMic}

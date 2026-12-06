@@ -32,7 +32,7 @@ export function useRecorder(meetings) {
   const [live, setLive] = useState(null);
   const show = (r) => setLive({
     meetingId: r.id, paused: r.paused, muted: r.muted, micOnly: audio.micOnly,
-    finishing: r.finishing, pendingText: r.assembler.pending(),
+    finishing: r.finishing, diarize: r.diarize, pendingText: r.assembler.pending(),
   });
 
   const load = (stt) => {
@@ -84,7 +84,7 @@ export function useRecorder(meetings) {
     if (rec.current || starting.current) return { error: "Already recording" };
     starting.current = true;
     const settings = loadSettings();
-    const r = { id: null, assembler: createSegmentAssembler(), base: 0, since: null, paused: false, muted: false, finishing: false };
+    const r = { diarize: settings.stt.enableDiarization, id: null, assembler: createSegmentAssembler(), base: 0, since: null, paused: false, muted: false, finishing: false };
     try {
       load(settings.stt); // joins a running preload; must be called before setupVAD so send() has a worker
       svc.onSegment = (u) => {
