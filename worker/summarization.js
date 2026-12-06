@@ -416,6 +416,7 @@ self.addEventListener("message", async (e) => {
 
     case "summarize":
       stopping_criteria.reset();
+      past_key_values_cache = null; // each summary is a new conversation; a reused cache would truncate the prompt
       generateSummary(data); 
       break;
 
