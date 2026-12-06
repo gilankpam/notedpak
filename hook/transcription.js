@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { AudioService } from '../service/audio-service';
 import { TranscriptionService } from '../service/transcription';
-import { savedModelId } from '../lib/asr-models';
+import { loadSettings } from '../lib/settings';
 
 export const useTranscription = () => {
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -79,13 +79,9 @@ export const useTranscription = () => {
     try {
       if (isTranscribingRef.current) return;
       
-      const settings = JSON.parse(localStorage.getItem('notedPakSettings') || '{}');
-      const sttSettings = settings.stt || {};
-      
-      const loaded = await handleLoadModel(
-        savedModelId(sttSettings),
-        sttSettings.enableDiarization
-      );
+      const { stt } = loadSettings();
+
+      const loaded = await handleLoadModel(stt.model, stt.enableDiarization);
 
       if (!loaded) return;
 

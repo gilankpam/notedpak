@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,7 +21,8 @@ import {
 } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ASR_MODELS, DEFAULT_ASR_MODEL, getAsrModel, savedModelId } from "@/lib/asr-models";
+import { ASR_MODELS, getAsrModel } from "@/lib/asr-models";
+import { DEFAULT_SETTINGS, LOCAL_NOTES_MODELS, loadSettings, saveSettings, checkWebGPU } from "@/lib/settings";
 
 const performanceColors = {
   Lightest: "text-green-600 bg-green-600/10",
@@ -36,116 +37,26 @@ export function SettingsDialog() {
   const [isWebGPUCheckComplete, setIsWebGPUCheckComplete] = useState(false);
   const [webGPUCheckMessage, setWebGPUCheckMessage] = useState("");
 
-  const initialSettings = {
-    stt: {
-      model: DEFAULT_ASR_MODEL,
-      enableDiarization: false,
-    },
-    llm: {
-      type: "local",
-      localModel: "qwen3-0.6b",
-      openai: {
-        apiToken: "",
-        baseUrl: "https://api.openai.com/v1",
-        modelName: "gpt-4",
-      },
-    },
-  };
-  const [settings, setSettings] = useState(initialSettings);
-
-  // Memoize initialSettings to prevent unnecessary re-runs of useEffect if its identity changes.
-  const memoizedInitialSettings = useCallback(() => initialSettings, []);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
 
   useEffect(() => {
     let active = true; // To prevent state updates on unmounted component
 
     const checkWebGPUAndLoadSettings = async () => {
-      if (!active) return;
       setIsWebGPUCheckComplete(false); // Reset check status on open
 
-      // 1. Check WebGPU
-      let gpuSupported = false;
-      let gpuMessage = "";
-      if (typeof navigator !== "undefined" && navigator.gpu) {
-        try {
-          const adapter = await navigator.gpu.requestAdapter();
-          if (adapter) {
-            gpuSupported = true;
-            gpuMessage = "WebGPU is supported.";
-          } else {
-            gpuMessage =
-              "WebGPU is available but no adapter found. Local model disabled.";
-          }
-        } catch (e) {
-          gpuMessage = `WebGPU not supported: ${e.message || "Unknown error"}. Local model disabled.`;
-        }
-      } else {
-        gpuMessage =
-          "WebGPU is not supported by this browser. Local model disabled.";
+      const gpu = await checkWebGPU();
+      const currentSettings = loadSettings();
+
+      // Local model needs WebGPU; fall back to OpenAI if it is chosen but unsupported
+      if (!gpu.ok && currentSettings.llm.type === "local") {
+        currentSettings.llm.type = "openai";
       }
 
       if (active) {
-        setIsWebGPUSupported(gpuSupported);
-        setWebGPUCheckMessage(gpuMessage);
+        setIsWebGPUSupported(gpu.ok);
+        setWebGPUCheckMessage(gpu.message);
         setIsWebGPUCheckComplete(true);
-      }
-
-      // 2. Load settings from localStorage
-      const storedSettings = localStorage.getItem("notedPakSettings");
-      // Use a deep copy of initialSettings to avoid direct mutation if it were an object passed around.
-      let currentSettings = JSON.parse(
-        JSON.stringify(memoizedInitialSettings()),
-      );
-
-      if (storedSettings) {
-        try {
-          const parsedSettings = JSON.parse(storedSettings);
-          // Basic validation
-          if (
-            parsedSettings.stt &&
-            parsedSettings.llm &&
-            parsedSettings.llm.openai
-          ) {
-            currentSettings = parsedSettings;
-          } else {
-            // Invalid structure, currentSettings remains initialSettings, will save them later
-            console.warn(
-              "Stored settings have unexpected structure, using defaults.",
-            );
-            localStorage.setItem(
-              "notedPakSettings",
-              JSON.stringify(currentSettings),
-            ); // Save valid initial settings
-          }
-        } catch (error) {
-          console.error(
-            "Failed to parse settings from localStorage, using defaults:",
-            error,
-          );
-          // Parsing failed, currentSettings remains initialSettings, will save them later
-          localStorage.setItem(
-            "notedPakSettings",
-            JSON.stringify(currentSettings),
-          ); // Save valid initial settings
-        }
-      } else {
-        // No settings in localStorage, save the initial settings
-        localStorage.setItem(
-          "notedPakSettings",
-          JSON.stringify(currentSettings),
-        );
-      }
-
-      // Migrate old saves (stt.whisperModel); unknown ids fall back to the default model
-      const { whisperModel, ...stt } = currentSettings.stt;
-      currentSettings.stt = { ...stt, model: savedModelId(currentSettings.stt) };
-
-      // 3. Adjust settings if WebGPU is not supported and current is 'local'
-      if (!gpuSupported && currentSettings.llm.type === "local") {
-        currentSettings.llm.type = "openai"; // Default to OpenAI if local is chosen but not supported
-      }
-
-      if (active) {
         setSettings(currentSettings);
       }
     };
@@ -158,12 +69,7 @@ export function SettingsDialog() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, memoizedInitialSettings]); // memoizedInitialSettings is stable
-
-  const localModels = [
-    { value: "qwen3-0.6b", label: "Qwen3 0.6B" },
-    { value: "smollm2-1.7b", label: "SmolLM2 1.7B" },
-  ];
+  }, [open]);
 
   const updateSTTSettings = (field, value) => {
     setSettings((prev) => ({
@@ -199,28 +105,12 @@ export function SettingsDialog() {
   };
 
   const handleSave = () => {
-    localStorage.setItem("notedPakSettings", JSON.stringify(settings));
-    console.log("Saving settings:", settings);
+    saveSettings(settings);
     // You could also show a toast notification here
     setOpen(false);
   };
 
   const handleCancel = () => {
-    // Optionally, revert to saved settings if user cancels without saving
-    const storedSettings = localStorage.getItem("notedPakSettings");
-    if (storedSettings) {
-      try {
-        const parsedSettings = JSON.parse(storedSettings);
-        if (parsedSettings.stt && parsedSettings.llm) {
-          setSettings(parsedSettings);
-        }
-      } catch (error) {
-        console.error(
-          "Failed to parse settings from localStorage on cancel:",
-          error,
-        );
-      }
-    }
     setOpen(false);
   };
 
@@ -382,8 +272,8 @@ export function SettingsDialog() {
                           <SelectValue placeholder="Select a local model" />
                         </SelectTrigger>
                         <SelectContent>
-                          {localModels.map((model) => (
-                            <SelectItem key={model.value} value={model.value}>
+                          {LOCAL_NOTES_MODELS.map((model) => (
+                            <SelectItem key={model.id} value={model.id}>
                               {model.label}
                             </SelectItem>
                           ))}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { loadSettings } from '../lib/settings';
 
 export const useSummarization = () => {
   const [summaryText, setSummaryText] = useState('');
@@ -100,35 +101,7 @@ export const useSummarization = () => {
       return;
     }
 
-    const storedSettings = localStorage.getItem('notedPakSettings');
-    let settings = null;
-    const defaultSettings = {
-        stt: { model: 'moonshine_base' },
-        llm: {
-            type: 'local',
-            localModel: 'llama-3.1-8b',
-            openai: { apiToken: '', baseUrl: 'https://api.openai.com/v1', modelName: 'gpt-4' },
-        },
-    };
-
-    if (storedSettings) {
-        try {
-            const parsedSettings = JSON.parse(storedSettings);
-            if (parsedSettings.stt && parsedSettings.llm && parsedSettings.llm.type &&
-                parsedSettings.llm.openai && typeof parsedSettings.llm.openai.apiToken === 'string') {
-                settings = parsedSettings;
-            } else {
-                settings = defaultSettings;
-                localStorage.setItem('notedPakSettings', JSON.stringify(defaultSettings));
-            }
-        } catch (error) {
-            settings = defaultSettings;
-            localStorage.setItem('notedPakSettings', JSON.stringify(defaultSettings));
-        }
-    } else {
-        settings = defaultSettings;
-        localStorage.setItem('notedPakSettings', JSON.stringify(defaultSettings));
-    }
+    const settings = loadSettings();
 
     if (summarizationWorkerRef.current) {
       setSummaryText('');
