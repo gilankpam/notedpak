@@ -1,4 +1,159 @@
-// Placeholder until the redesigned screens land (Task 6).
+import { useEffect, useRef, useState } from "react";
+import { AppHeader } from "@/components/app-header";
+import { MeetingRail } from "@/components/meeting-rail";
+import { ReadyScreen } from "@/components/ready-screen";
+import { RecordingScreen } from "@/components/recording-screen";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { useMeetings } from "@/hook/meetings.js";
+import { useRecorder } from "@/hook/recorder.js";
+import { useNotes } from "@/hook/notes.js";
+import { parseHash, meetingHash } from "@/lib/route.js";
+import { loadSettings } from "@/lib/settings.js";
+
+const micOnly = typeof navigator !== "undefined" && !navigator.mediaDevices?.getDisplayMedia;
+
 export default function App() {
-  return null;
+  const meetings = useMeetings();
+  const recorder = useRecorder(meetings);
+  const notes = useNotes(meetings);
+  const [route, setRoute] = useState(() => parseHash(location.hash));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [startError, setStartError] = useState(null);
+  const settings = loadSettings(); // read per render so changes made in Settings show on return
+
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(parseHash(location.hash));
+      setMenuOpen(false);
+    };
+    addEventListener("hashchange", onHash);
+    return () => removeEventListener("hashchange", onHash);
+  }, []);
+
+  const live = recorder.live;
+  const liveId = live?.meetingId ?? null;
+
+  useEffect(() => {
+    if (route.view === "ready" && !notes.busyLocal) recorder.preload();
+  }, [route.view, notes.busyLocal, liveId, recorder.preload]);
+
+  // Stop and the browser's "Stop sharing" both end here: once the transcript is final, write the notes
+  const prevLiveId = useRef(null);
+  useEffect(() => {
+    const prev = prevLiveId.current;
+    prevLiveId.current = liveId;
+    if (prev && !liveId) {
+      const m = meetings.get(prev);
+      if (m?.lines.length) notes.write(m);
+    }
+  }, [liveId, meetings.get, notes.write]);
+
+  const notesMeeting = notes.busyLocal ? meetings.get(notes.writing.meetingId) : null;
+  const startBlocked = live
+    ? "A meeting is recording"
+    : notes.busyLocal
+      ? `Finishing notes for ${notesMeeting?.title || "Untitled meeting"}`
+      : null;
+
+  const onStart = async (title) => {
+    setStartError(null);
+    const res = await recorder.start(title);
+    if (res.error) setStartError(res.error);
+    else location.hash = meetingHash(res.id);
+  };
+
+  const onDelete = (id) => {
+    if (notes.writing?.meetingId === id) notes.cancel();
+    meetings.remove(id);
+    if (route.id === id) location.hash = "#/";
+  };
+
+  const activeId = route.view === "meeting" ? route.id : route.view === "ready" ? null : undefined;
+  const rail = (
+    <MeetingRail
+      meetings={meetings.meetings}
+      activeId={activeId}
+      liveId={liveId}
+      canStartNew={!live}
+      onDelete={onDelete}
+      onNavigate={() => setMenuOpen(false)}
+    />
+  );
+
+  let screen;
+  if (route.view === "settings") {
+    // Task 8 replaces this
+    screen = (
+      <div className="p-8">
+        <h1 className="font-display text-3xl font-medium">Settings</h1>
+        <p className="mt-2 text-subtle">Settings coming.</p>
+      </div>
+    );
+  } else if (route.view === "meeting") {
+    const meeting = meetings.meetings.find((m) => m.id === route.id);
+    if (!meeting) {
+      screen = meetings.loaded && <p className="p-8 text-subtle">This meeting isn't saved in this browser.</p>;
+    } else if (liveId === meeting.id && !live.finishing) {
+      screen = (
+        <RecordingScreen
+          meeting={meeting}
+          live={live}
+          elapsedMs={recorder.elapsedMs}
+          model={recorder.model}
+          speakersOn={settings.stt.enableDiarization}
+          onPause={recorder.pause}
+          onResume={recorder.resume}
+          onToggleMic={recorder.toggleMic}
+          onStop={recorder.stop}
+        />
+      );
+    } else {
+      // Task 7 replaces this with the Review screen
+      const finishing = liveId === meeting.id && live.finishing;
+      screen = (
+        <div className="p-8">
+          <h1 className="font-display text-3xl font-medium">{meeting.title || "Untitled meeting"}</h1>
+          {finishing && <p className="mt-2 text-subtle">Finishing transcript…</p>}
+          <div className="mt-6 flex flex-col gap-2 text-body">
+            {meeting.lines.map((l) => <p key={l.id}>{l.text}</p>)}
+          </div>
+        </div>
+      );
+    }
+  } else {
+    screen = (
+      <ReadyScreen
+        model={recorder.model}
+        settings={settings}
+        micOnly={micOnly}
+        startBlocked={startBlocked}
+        startError={startError}
+        onStart={onStart}
+      />
+    );
+  }
+
+  return (
+    <div className="flex h-dvh flex-col">
+      <AppHeader onMenu={() => setMenuOpen(true)} />
+      {meetings.saveError && (
+        <div role="alert" className="border-b border-border bg-badge px-5 py-2.5 text-[13px] text-badge-foreground">
+          {meetings.saveError}
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1">
+        <aside className="hidden w-60 flex-none overflow-y-auto border-r border-border md:block">{rail}</aside>
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">{screen}</main>
+      </div>
+      <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
+        <DialogContent
+          aria-describedby={undefined}
+          className="top-0 left-0 h-dvh w-[300px] max-w-[85vw] translate-x-0 translate-y-0 gap-0 overflow-y-auto border-r border-border bg-panel p-0 pt-12 sm:rounded-none"
+        >
+          <DialogTitle className="sr-only">Meetings</DialogTitle>
+          {rail}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
 }
