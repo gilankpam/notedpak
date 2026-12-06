@@ -124,11 +124,11 @@ async function processAudioQueue() {
   let finish;
   inflight = new Promise((r) => (finish = r));
   const { audio, language, source } = audioQueue.shift();
+  let speaker_id = null;
 
   self.postMessage({ status: "start" });
 
   try {
-    let speaker_id = null;
 
     if (useDiarization) {
       if (source === "you") {
