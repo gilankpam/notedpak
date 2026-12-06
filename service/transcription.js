@@ -27,8 +27,9 @@ export class TranscriptionService {
           this.settleLoad?.resolve();
           break;
         case 'update':
-          if (typeof output === 'string' && output.trim() !== '') {
-            this.onSegment?.({ type: 'chunk', text: output.trim(), speaker: speaker_id });
+          // passed through unchanged: tokens carry their leading spaces; the assembler trims the line
+          if (typeof output === 'string' && output !== '') {
+            this.onSegment?.({ type: 'chunk', text: output, speaker: speaker_id });
           }
           break;
         case 'segment_end':

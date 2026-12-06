@@ -42,17 +42,17 @@ const systemPrompt = "You are a helpful meeting summarization assistant. Provide
 function getUserMessage(meetingTitle, transcriptionText) {
   let userMsg = `Summarize the following meeting transcript concisely, focusing on key decisions, action items, and important discussions. Current time is ${new Date()}`;
   if (meetingTitle && meetingTitle.trim() !== "") {
-    userMsg += `The title of this meeting is "${meetingTitle}".`;
+    userMsg += `\nThe title of this meeting is "${meetingTitle}".`;
   }
   userMsg += `
-Structure the summary with the following sections:
-1. Meeting Overview: Date, attendees, and primary objective.
-2. Key Discussion Points: Bullet points of major topics covered (limit to 3-5).
-3. Decisions Made: Clear outcomes or resolutions agreed upon.
-4. Action Items: Specific tasks, assigned owners, and deadlines (if mentioned).
-5. Next Steps: Any follow-up meetings or pending discussions.
+Write the notes in markdown with exactly these headings, in this order:
+## Overview
+## Decisions
+## Action items
+## Next steps
 
-Maintain a professional tone, avoid unnecessary details, and ensure clarity.
+Under "## Action items", write each item as "- [ ] task (owner)"; add the owner in parentheses only if the transcript names one.
+Keep it concise and professional; leave out unnecessary details.
 
 Here is the transcript:
 "${transcriptionText}"`;
