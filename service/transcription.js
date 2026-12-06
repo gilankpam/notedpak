@@ -82,7 +82,7 @@ export class TranscriptionService {
     };
   }
 
-  async loadModel(progressCb, modelName = null, enableDiarization = false) {
+  async loadModel(progressCb, modelId = null, enableDiarization = false) {
     this.onLoadProgressCallback = progressCb;
 
     // Initialize worker only when needed and in browser environment
@@ -113,7 +113,7 @@ export class TranscriptionService {
       }
 
       this.modelState = TranscriptionService.MODEL_STATE_ENUM.LOADING;
-      this.worker.postMessage({ type: 'load', data: { modelName, enableDiarization } });
+      this.worker.postMessage({ type: 'load', data: { modelName: modelId, enableDiarization } });
     });
   }
 

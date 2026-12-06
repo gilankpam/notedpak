@@ -25,7 +25,7 @@ export const useTranscription = () => {
     isPausedRef.current = isPaused;
   }, [isPaused]);
 
-  const handleLoadModel = useCallback(async (whisperModelName = null, enableDiarization = false) => {
+  const handleLoadModel = useCallback(async (modelId = null, enableDiarization = false) => {
     return transcriptionServiceRef.current.loadModel(
       (data) => {
         if (data.status === 'progress') {
@@ -36,7 +36,7 @@ export const useTranscription = () => {
           setModelReady(true);
         }
       },
-      whisperModelName,
+      modelId,
       enableDiarization
     );
   }, []);
@@ -82,7 +82,7 @@ export const useTranscription = () => {
       const sttSettings = settings.stt || {};
       
       const loaded = await handleLoadModel(
-        sttSettings.whisperModel,
+        sttSettings.model,
         sttSettings.enableDiarization
       );
 
