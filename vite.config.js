@@ -18,6 +18,15 @@ for (const f of [`${vad}/dist/vad.worklet.bundle.min.js`, `${vad}/dist/silero_va
 export default defineConfig({
   base: "/notedpak/",
   plugins: [
+    {
+      // dev only: Vite rewrites onnxruntime-web's import(url) to url?import, which skips /public serving and 500s
+      name: "serve-vad-raw",
+      configureServer: (server) =>
+        void server.middlewares.use((req, _res, next) => {
+          if (req.url.includes("/vad/")) req.url = req.url.replace(/[?&]import$/, "");
+          next();
+        }),
+    },
     react(),
     tailwindcss(),
     VitePWA({
