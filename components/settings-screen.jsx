@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Item as RadioCard } from "@radix-ui/react-radio-group";
 import { Check, ChevronLeft } from "lucide-react";
-import { ASR_MODELS, DEFAULT_ASR_MODEL } from "@/lib/asr-models.js";
+import { ASR_LANGUAGES, ASR_MODELS, DEFAULT_ASR_MODEL, getAsrModel } from "@/lib/asr-models.js";
 import { LOCAL_NOTES_MODELS, checkWebGPU, loadSettings, saveSettings } from "@/lib/settings.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -10,6 +10,9 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 const LOAD = { Lightest: 1, Light: 2, Heavy: 3, Heaviest: 4 };
+
+const langName = new Intl.DisplayNames(["en"], { type: "language" });
+const LANGUAGES = ASR_LANGUAGES.map((code) => ({ code, label: langName.of(code) })).sort((a, b) => a.label.localeCompare(b.label));
 
 const card =
   "group flex w-full flex-col items-stretch gap-2.5 rounded-[14px] border-[1.5px] border-border bg-card px-[18px] py-4 text-left text-foreground transition-colors hover:border-input data-[state=checked]:border-primary data-[state=checked]:bg-selected focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed";
@@ -48,6 +51,7 @@ export function SettingsScreen({ onDone }) {
     onDone();
   };
   const gpuOff = gpu && !gpu.ok;
+  const multilingual = getAsrModel(s.stt.model).multilingual;
 
   return (
     <div className="flex min-h-full flex-col">
@@ -99,6 +103,28 @@ export function SettingsScreen({ onDone }) {
                 );
               })}
             </RadioGroup>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="lang" className={fieldLabel}>Spoken language</Label>
+              <select
+                id="lang"
+                value={s.stt.language}
+                onChange={(e) => setStt({ language: e.target.value })}
+                disabled={!multilingual}
+                aria-describedby="lang-hint"
+                className="h-[42px] w-full max-w-[320px] rounded-[10px] border border-input bg-background px-3 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <option value="auto">Auto-detect</option>
+                {LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>{l.label}</option>
+                ))}
+              </select>
+              <span id="lang-hint" className="text-[12.5px] text-muted-foreground">
+                {multilingual
+                  ? "Auto-detect checks each phrase, which adds a little processing. Pick a language if it guesses wrong."
+                  : "This model only understands English. Choose a Whisper model (not Distil) for other languages."}
+              </span>
+            </div>
 
             <label htmlFor="diarize" className="flex cursor-pointer items-start gap-3.5 rounded-[14px] border border-border px-[18px] py-4">
               <Checkbox

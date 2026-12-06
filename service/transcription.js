@@ -93,8 +93,8 @@ export class TranscriptionService {
     return this.loadPromise;
   }
 
-  send(audio, source = 'other') {
-    this.worker.postMessage({ type: 'generate', data: { audio, language: 'en', source } }, [audio.buffer]);
+  send(audio, source = 'other', language = 'auto') {
+    this.worker.postMessage({ type: 'generate', data: { audio, language, source } }, [audio.buffer]);
   }
 
   drain() {

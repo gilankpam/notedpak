@@ -3,9 +3,10 @@ import {
   AutoProcessor,
   AutoModel,
   TextStreamer,
+  Tensor,
   env
 } from "@huggingface/transformers";
-import { getAsrModel, maxNewTokens } from "../lib/asr-models.js";
+import { getAsrModel, maxNewTokens, pickLanguage } from "../lib/asr-models.js";
 import { loadErrorMessage } from "../lib/offline.js";
 import { createSpeakerGrouper } from "../lib/speakers.js";
 
@@ -91,7 +92,16 @@ let useDiarization = false;
 const SPEAKER_THRESHOLD = 0.5; // tuned by ear on a real call
 let grouper = null;
 
-async function generate({ audio, language = 'en', source = 'other' }) {
+// One decoder step from <|startoftranscript|>; transformers.js itself falls back to English when no language is given.
+async function detectLanguage(asr, audio) {
+  const { lang_to_id, decoder_start_token_id } = asr.model.generation_config;
+  const { input_features } = await asr.processor(audio);
+  const decoder_input_ids = new Tensor("int64", [BigInt(decoder_start_token_id)], [1, 1]);
+  const { logits } = await asr.model({ input_features, decoder_input_ids });
+  return pickLanguage(logits.data, lang_to_id);
+}
+
+async function generate({ audio, language = 'auto', source = 'other' }) {
   audioQueue.push({ audio, language, source });
   if (!processing) {
     processAudioQueue();
@@ -163,9 +173,10 @@ async function processAudioQueue() {
       callback_function,
     });
 
+    // English-only models error when given a language
+    const lang = !entry.multilingual ? undefined : language === "auto" ? await detectLanguage(asr, audio) : language;
     await asr(audio, {
-      // English-only models error when given a language
-      language: entry.multilingual ? language || "en" : undefined,
+      language: lang,
       max_new_tokens: maxNewTokens(audio.length),
       streamer,
     });

@@ -100,7 +100,7 @@ export function useRecorder(meetings) {
       const res = await audio.setupVAD((pcm, from) => {
         if (rec.current !== r) return;
         r.assembler.sent(Math.max(0, elapsed(r) - pcm.length / 16));
-        svc.send(pcm, from === "mic" && !audio.micOnly ? "you" : "other");
+        svc.send(pcm, from === "mic" && !audio.micOnly ? "you" : "other", r.stt.language);
       });
       if (res !== "ok") return { error: res };
 
