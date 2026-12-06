@@ -1,9 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { listMeetings, putMeeting, deleteMeeting } from "@/lib/db.js";
-import { recoverInterrupted } from "@/lib/meeting.js";
+import { recoverInterrupted, lockName } from "@/lib/meeting.js";
 
 const SAVE_ERROR = "Couldn't save to this browser's storage. Copy anything you need before closing the tab.";
 const STASH = "notedpak-pending";
+const readStash = () => { try { return JSON.parse(localStorage.getItem(STASH)) ?? {}; } catch { return {}; } };
+const writeStash = (o) => { try { localStorage.setItem(STASH, JSON.stringify(o)); } catch { /* storage unavailable */ } };
+const stamp = (m, prev = m) => ({ ...m, updatedAt: Math.max(Date.now(), (prev.updatedAt ?? 0) + 1) }); // strictly increasing per meeting
 const sorted = (map) => [...map.values()].sort((a, b) => b.startedAt - a.startedAt);
 
 export function useMeetings() {
@@ -23,8 +26,12 @@ export function useMeetings() {
 
   // IndexedDB writes started during unload can be aborted (seen in Chrome), so also stash synchronously
   const onPageHide = () => {
-    const pending = [...timers.current.keys()].map((id) => byId.current.get(id)).filter(Boolean);
-    try { if (pending.length) localStorage.setItem(STASH, JSON.stringify(pending)); } catch { /* storage unavailable */ }
+    const stash = readStash(); // shared by all tabs: merge by id, newest wins
+    for (const id of timers.current.keys()) {
+      const m = byId.current.get(id);
+      if (m && (stash[id]?.updatedAt ?? 0) < m.updatedAt) stash[id] = m;
+    }
+    writeStash(stash);
     flushAll();
   };
 
@@ -36,13 +43,15 @@ export function useMeetings() {
     (async () => {
       try {
         const list = await listMeetings();
-        try {
-          const stash = JSON.parse(localStorage.getItem(STASH) ?? "[]");
-          for (const m of stash) { const i = list.findIndex((x) => x.id === m.id); i < 0 ? list.push(m) : (list[i] = m); track(putMeeting(m)); }
-          localStorage.removeItem(STASH);
-        } catch { /* no stash */ }
         const held = ((await navigator.locks?.query())?.held ?? []).map((l) => l.name);
-        const changed = recoverInterrupted(list, held);
+        const drop = (id) => { const st = readStash(); delete st[id]; writeStash(st); };
+        for (const m of Object.values(readStash())) {
+          const i = list.findIndex((x) => x.id === m.id);
+          if (i >= 0 && (list[i].updatedAt ?? 0) >= m.updatedAt || held.includes(lockName(m.id))) { drop(m.id); continue; }
+          i < 0 ? list.push(m) : (list[i] = m);
+          putMeeting(m).then(() => drop(m.id)).catch(() => setSaveError(SAVE_ERROR)); // stays stashed until the write lands
+        }
+        const changed = recoverInterrupted(list, held).map((m) => stamp(m));
         for (const m of [...list, ...changed]) byId.current.set(m.id, m);
         changed.forEach((m) => track(putMeeting(m)));
       } catch {
@@ -50,8 +59,7 @@ export function useMeetings() {
       }
       if (live) { publish(); setLoaded(true); }
     })();
-    // page came back (bfcache): the stash is stale, the flushed writes are authoritative
-    const onHide = () => document.visibilityState === "hidden" ? flushAll() : localStorage.removeItem(STASH);
+    const onHide = () => document.visibilityState === "hidden" && flushAll();
     addEventListener("pagehide", onPageHide);
     document.addEventListener("visibilitychange", onHide);
     return () => {
@@ -65,15 +73,16 @@ export function useMeetings() {
   const get = useCallback((id) => byId.current.get(id), []);
 
   const create = useCallback((m) => {
-    byId.current.set(m.id, m);
+    const next = stamp(m);
+    byId.current.set(m.id, next);
     publish();
-    return track(putMeeting(m));
+    return track(putMeeting(next));
   }, []);
 
   const update = useCallback((id, fn, { debounceMs = 0 } = {}) => {
     const cur = byId.current.get(id);
     if (!cur) return;
-    byId.current.set(id, fn(cur));
+    byId.current.set(id, stamp(fn(cur), cur));
     publish();
     clearTimeout(timers.current.get(id));
     timers.current.delete(id);
