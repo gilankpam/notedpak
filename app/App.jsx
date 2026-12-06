@@ -33,20 +33,36 @@ export default function App() {
   const live = recorder.live;
   const liveId = live?.meetingId ?? null;
 
+  // Meeting ids waiting for notes: write() cancels a running job, so a meeting stopped while another's
+  // notes stream (API model) waits its turn
+  const notesQueue = useRef([]);
+  const localQueued = () => notesQueue.current.length > 0 && settings.llm.type === "local";
+  const canPreload = () => route.view === "ready" && !notes.busyLocal && !localQueued();
+
+  // busyLocal going false re-triggers this once local notes finish
   useEffect(() => {
-    if (route.view === "ready" && !notes.busyLocal) recorder.preload();
-  }, [route.view, notes.busyLocal, liveId, recorder.preload]);
+    if (canPreload()) recorder.preload();
+  }, [route.view, notes.busyLocal]);
+
+  const writeNextNotes = () => {
+    while (!notes.writing && notesQueue.current.length) {
+      const m = meetings.get(notesQueue.current.shift()); // skips meetings deleted while queued
+      if (m?.lines.length) return notes.write(m);
+    }
+  };
+  useEffect(writeNextNotes, [notes.writing]);
 
   // Stop and the browser's "Stop sharing" both end here: once the transcript is final, write the notes
   const prevLiveId = useRef(null);
   useEffect(() => {
     const prev = prevLiveId.current;
     prevLiveId.current = liveId;
-    if (prev && !liveId) {
-      const m = meetings.get(prev);
-      if (m?.lines.length) notes.write(m);
-    }
-  }, [liveId, meetings.get, notes.write]);
+    if (!prev || liveId) return;
+    if (meetings.get(prev)?.lines.length) {
+      notesQueue.current.push(prev);
+      writeNextNotes();
+    } else if (canPreload()) recorder.preload();
+  }, [liveId]);
 
   const notesMeeting = notes.busyLocal ? meetings.get(notes.writing.meetingId) : null;
   const startBlocked = live

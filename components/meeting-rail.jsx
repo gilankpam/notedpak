@@ -20,8 +20,8 @@ export function MeetingRail({ meetings, activeId, liveId, canStartNew, onDelete,
         <a
           href="#/"
           onClick={onNavigate}
-          aria-current={activeId == null ? "page" : undefined}
-          className={cn(item, "items-center gap-2.5 font-medium", activeId == null && "bg-muted hover:bg-muted")}
+          aria-current={activeId === null ? "page" : undefined}
+          className={cn(item, "items-center gap-2.5 font-medium", activeId === null && "bg-muted hover:bg-muted")}
         >
           <Plus className="size-4" aria-hidden="true" />
           New meeting
