@@ -8,4 +8,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },
   worker: { format: "es" },
+  // workers import it; pre-bundle up front so the first worker load does not reload the page
+  optimizeDeps: { include: ["@huggingface/transformers"] },
 });
