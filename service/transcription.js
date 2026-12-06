@@ -17,10 +17,11 @@ export class TranscriptionService {
     });
 
     this.worker.onmessage = (event) => {
-      const { status, output, speaker_id, error, stack } = event.data;
+      const { status, output, speaker_id, error, stack, loadId } = event.data;
 
       switch (status) {
         case 'ready':
+          if (loadId !== this.loadId) break; // a superseded load finishing
           this.loading = false;
           this.onProgress?.({ status: 'ready' });
           this.settleLoad?.resolve();
@@ -38,8 +39,8 @@ export class TranscriptionService {
           break;
         case 'error':
           console.error('Error from worker:', error, stack);
-          if (this.loading) {
-            this._failLoad(new Error(error), { status: 'error', error });
+          if (loadId !== undefined) {
+            if (loadId === this.loadId) this._failLoad(new Error(error), { status: 'error', error });
           } else {
             this.onSegment?.({ type: 'error', message: `Transcription error: ${error}` });
           }
@@ -82,11 +83,12 @@ export class TranscriptionService {
 
     if (!this.worker) this._initializeWorker();
     this.loadKey = key;
+    this.loadId = (this.loadId ?? 0) + 1;
     this.loading = true;
     this.loadPromise = new Promise((resolve, reject) => {
       this.settleLoad = { resolve, reject };
     });
-    this.worker.postMessage({ type: 'load', data: { modelName: modelId, enableDiarization } });
+    this.worker.postMessage({ type: 'load', data: { modelName: modelId, enableDiarization, loadId: this.loadId } });
     return this.loadPromise;
   }
 
@@ -95,7 +97,8 @@ export class TranscriptionService {
   }
 
   drain() {
-    if (!this.worker) return Promise.resolve();
+    // nothing will be processed unless a load is in progress or done
+    if (!this.worker || !this.loadPromise) return Promise.resolve();
     return new Promise((resolve) => {
       this.drainWaiters.push(resolve);
       this.worker.postMessage({ type: 'drain' });
@@ -104,6 +107,7 @@ export class TranscriptionService {
 
   dispose() {
     this.worker?.postMessage({ type: 'unload' });
+    if (this.loading) this.settleLoad?.reject(new Error('Load cancelled'));
     this.loading = false;
     this.loadPromise = null;
     this.loadKey = null;

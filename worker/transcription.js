@@ -125,6 +125,9 @@ async function generate({ audio, language = 'en'}) {
 }
 
 let drainRequested = false;
+let epoch = 0; // bumped by every unload message so a superseded load never starts processing
+let inflight = Promise.resolve();
+let modelReady = false; // set only after warm-up and speaker-verification load
 
 function postDrainedIfIdle() {
   if (drainRequested && !processing && audioQueue.length === 0) {
@@ -140,7 +143,7 @@ function drain() {
 
 async function processAudioQueue() {
   // speech sent while the model loads waits here; load() restarts the queue
-  if (!AutomaticSpeechRecognitionPipeline.asr) {
+  if (!modelReady) {
     return;
   }
   if (audioQueue.length === 0 || processing) {
@@ -148,6 +151,8 @@ async function processAudioQueue() {
   }
 
   processing = true;
+  let finish;
+  inflight = new Promise((r) => (finish = r));
   const { audio, language } = audioQueue.shift();
 
   self.postMessage({ status: "start" });
@@ -193,6 +198,7 @@ async function processAudioQueue() {
     // exactly one segment_end per generate, errors included
     self.postMessage({ status: "segment_end" });
     processing = false;
+    finish();
     if (audioQueue.length > 0) {
       processAudioQueue();
     } else {
@@ -201,7 +207,9 @@ async function processAudioQueue() {
   }
 }
 
-async function load({ modelName, enableDiarization } = null) {
+async function load({ modelName, enableDiarization, loadId } = null) {
+  modelReady = false;
+  const myEpoch = epoch;
   try {
     const [asr] =
       // pipeline() emits its own 'ready'; only ours (after warmup) may tell the app to start sending audio
@@ -218,31 +226,41 @@ async function load({ modelName, enableDiarization } = null) {
       await verificationModel(verificationInputs)
     }
 
-    self.postMessage({ status: "ready" });
-    processAudioQueue();
+    self.postMessage({ status: "ready", loadId });
+    if (myEpoch === epoch) {
+      modelReady = true;
+      processAudioQueue();
+    }
   } catch (error) {
-    self.postMessage({ status: "error", error: `Model load/warmup failed: ${error.message}`, stack: error.stack });
+    self.postMessage({ status: "error", loadId, error: `Model load/warmup failed: ${error.message}`, stack: error.stack });
   }
 }
 
 async function unload() {
-  audioQueue = [];
-  drainRequested = false;
+  await inflight; // never dispose the model under a running inference
   useDiarization = false;
   speakerEmbeddings = [];
   await SpeakerVerificationPipeline.unloadModel();
   await AutomaticSpeechRecognitionPipeline.unloadModel();
 }
 
+// load/unload must not interleave; generate and drain stay synchronous
+let lifecycle = Promise.resolve();
+
 self.addEventListener("message", async (e) => {
   const { type, data } = e.data; // Changed modelName to modelSlug
 
   switch (type) {
     case "load":
-      await load({...data});
+      lifecycle = lifecycle.then(() => load({ ...data }));
       break;
     case "unload":
-      await unload();
+      // drop queued speech now, so audio sent after this message belongs to the next load
+      epoch++;
+      modelReady = false;
+      audioQueue = [];
+      drainRequested = false;
+      lifecycle = lifecycle.then(unload);
       break;
     case "drain":
       drain();
