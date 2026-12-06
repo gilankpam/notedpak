@@ -29,9 +29,12 @@ class AutomaticSpeechRecognitionPipeline {
       return [this.asr, this.entry];
     }
     await this.unloadModel();
+    // Linux Chrome often has no WebGPU adapter (flag off / GPU blocklisted): run on CPU instead
+    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    if (!adapter) console.warn("No WebGPU adapter; speech model runs on CPU (wasm)");
     this.asr = await pipeline('automatic-speech-recognition', entry.repo, {
       dtype: entry.dtype,
-      device: "webgpu",
+      device: adapter ? "webgpu" : "wasm",
       progress_callback,
     });
     this.entry = entry;
