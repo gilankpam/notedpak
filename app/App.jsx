@@ -1,5 +1,3 @@
-"use client";
-
 import { useState, useEffect } from "react";
 import ReactMarkdown from "react-markdown"; // Import ReactMarkdown
 import { SettingsDialog } from "@/components/settings-dialog";

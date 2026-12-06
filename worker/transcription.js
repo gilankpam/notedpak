@@ -6,7 +6,7 @@ import {
   cos_sim,
   env
 } from "@huggingface/transformers";
-import { getAsrModel, maxNewTokens } from "../../lib/asr-models.js";
+import { getAsrModel, maxNewTokens } from "../lib/asr-models.js";
 
 env.allowLocalModels = false;
 
