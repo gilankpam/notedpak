@@ -15,6 +15,7 @@ export const useTranscription = () => {
   const audioServiceRef = useRef(new AudioService());
   const transcriptionServiceRef = useRef(new TranscriptionService());
   const transcriptionUpdateCallbackRef = useRef(null);
+  const lastSpeakerRef = useRef(null);
   const isTranscribingRef = useRef(isTranscribing);
   const isPausedRef = useRef(isPaused); // New ref for pause state
 
@@ -27,31 +28,31 @@ export const useTranscription = () => {
   }, [isPaused]);
 
   const handleLoadModel = useCallback(async (modelId = null, enableDiarization = false) => {
-    return transcriptionServiceRef.current.loadModel(
+    return transcriptionServiceRef.current.load(
+      modelId,
+      enableDiarization,
       (data) => {
         if (data.status === 'progress') {
           const progressText = `Downloading ${data.name}/${data.file}: ${Math.round(data.progress)}%`;
           setModelLoadingProgress(progressText);
         }
-        if (data.status === TranscriptionService.MODEL_STATE_ENUM.READY) {
+        if (data.status === 'ready') {
           setModelReady(true);
         }
-      },
-      modelId,
-      enableDiarization
+      }
     );
   }, []);
 
   useEffect(() => {
     transcriptionUpdateCallbackRef.current = (update) => {
       switch (update.type) {
-        case 'start':
+        case 'chunk': {
+          const label = update.speaker != null && update.speaker !== lastSpeakerRef.current
+            ? `\nSPEAKER_${update.speaker}: ` : '';
+          lastSpeakerRef.current = update.speaker;
+          setTranscription(prev => prev + (prev ? " " : "") + label + update.text);
           break;
-        case 'update':
-          if (update.text !== undefined) {
-            setTranscription(prevTranscription => prevTranscription + (prevTranscription ? " " : "") + update.text);
-          }
-          break;
+        }
         case 'error':
           console.error("Transcription service error:", update.message);
           break;
@@ -81,29 +82,25 @@ export const useTranscription = () => {
       
       const { stt } = loadSettings();
 
-      const loaded = await handleLoadModel(stt.model, stt.enableDiarization);
-
-      if (!loaded) return;
+      await handleLoadModel(stt.model, stt.enableDiarization);
 
       setIsTranscribing(true);
       setTranscription('');
       setIsPaused(false);
       
-      const vadSuccess = await audioServiceRef.current.setupVAD(
+      transcriptionServiceRef.current.onSegment = transcriptionUpdateCallbackRef.current;
+
+      const vadResult = await audioServiceRef.current.setupVAD(
         () => console.log("VAD: Speech detected..."),
         (audio) => {
           if (audio.length > 0 && isTranscribingRef.current && !isPausedRef.current) {
             console.log('VAD: Processing audio');
-            transcriptionServiceRef.current.processAudio(
-              audio,
-              'en',
-              transcriptionUpdateCallbackRef.current
-            );
+            transcriptionServiceRef.current.send(audio);
           }
         }
       );
 
-      if (!vadSuccess) {
+      if (vadResult !== 'ok') {
         handleStopTranscription();
         return;
       }

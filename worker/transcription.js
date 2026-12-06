@@ -124,11 +124,26 @@ async function generate({ audio, language = 'en'}) {
   }
 }
 
+let drainRequested = false;
+
+function postDrainedIfIdle() {
+  if (drainRequested && !processing && audioQueue.length === 0) {
+    drainRequested = false;
+    self.postMessage({ status: "drained" });
+  }
+}
+
+function drain() {
+  drainRequested = true;
+  postDrainedIfIdle();
+}
+
 async function processAudioQueue() {
-  if (audioQueue.length === 0) {
+  // speech sent while the model loads waits here; load() restarts the queue
+  if (!AutomaticSpeechRecognitionPipeline.asr) {
     return;
   }
-  if (processing) {
+  if (audioQueue.length === 0 || processing) {
     return;
   }
 
@@ -175,10 +190,13 @@ async function processAudioQueue() {
   } catch (error) {
     self.postMessage({ status: "error", error: error.message, stack: error.stack });
   } finally {
+    // exactly one segment_end per generate, errors included
+    self.postMessage({ status: "segment_end" });
     processing = false;
-    // If there are more items in the queue, process the next one
     if (audioQueue.length > 0) {
       processAudioQueue();
+    } else {
+      postDrainedIfIdle();
     }
   }
 }
@@ -201,6 +219,7 @@ async function load({ modelName, enableDiarization } = null) {
     }
 
     self.postMessage({ status: "ready" });
+    processAudioQueue();
   } catch (error) {
     self.postMessage({ status: "error", error: `Model load/warmup failed: ${error.message}`, stack: error.stack });
   }
@@ -208,6 +227,7 @@ async function load({ modelName, enableDiarization } = null) {
 
 async function unload() {
   audioQueue = [];
+  drainRequested = false;
   useDiarization = false;
   speakerEmbeddings = [];
   await SpeakerVerificationPipeline.unloadModel();
@@ -223,6 +243,9 @@ self.addEventListener("message", async (e) => {
       break;
     case "unload":
       await unload();
+      break;
+    case "drain":
+      drain();
       break;
     case "generate":
       await generate({ ...data });
