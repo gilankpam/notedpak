@@ -27,9 +27,11 @@ Here is the transcript:
   return userMsg;
 }
 
-async function assertWebGPU() {
+// Returns the dtype to load: q4f16 needs f16 shaders; without them ORT fails (e.g. on Gather), so use q4.
+async function checkWebGPU() {
   const adapter = typeof navigator !== "undefined" && navigator.gpu ? await navigator.gpu.requestAdapter() : null;
   if (!adapter) throw new Error("WebGPU is not supported by this browser. Local model disabled.");
+  return adapter.features.has("shader-f16") ? "q4f16" : "q4";
 }
 
 // Tokenizer and model load separately so a too-long meeting never downloads the model.
@@ -47,12 +49,12 @@ class SummarizationPipeline {
     return this.tokenizer;
   }
 
-  static async getModel(repo, progress_callback) {
+  static async getModel(repo, dtype, progress_callback) {
     if (this.modelRepo !== repo) {
       await this.model?.dispose();
       this.model = null;
       this.modelRepo = "";
-      this.model = await AutoModelForCausalLM.from_pretrained(repo, { dtype: "q4f16", device: "webgpu", progress_callback });
+      this.model = await AutoModelForCausalLM.from_pretrained(repo, { dtype, device: "webgpu", progress_callback });
       this.modelRepo = repo;
     }
     return this.model;
@@ -164,7 +166,7 @@ async function generateSummaryOpenAI({ transcriptionText, meetingTitle, settings
 
 async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) {
   try {
-    await assertWebGPU();
+    const dtype = await checkWebGPU();
     const progress = (p) => self.postMessage(p);
     const tokenizer = await SummarizationPipeline.getTokenizer(entry.repo, progress);
 
@@ -184,7 +186,7 @@ async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) 
       return;
     }
 
-    const model = await SummarizationPipeline.getModel(entry.repo, progress);
+    const model = await SummarizationPipeline.getModel(entry.repo, dtype, progress);
     await model.generate({ ...tokenizer("x"), max_new_tokens: 1 }); // compile shaders
 
     self.postMessage({ status: "summarizing_started" });
