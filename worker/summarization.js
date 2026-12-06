@@ -1,41 +1,8 @@
 /* eslint-disable no-restricted-globals */
-import {
-  AutoTokenizer,
-  AutoModelForCausalLM,
-  TextStreamer,
-  InterruptableStoppingCriteria,
-  env
-} from "@huggingface/transformers";
+import { AutoTokenizer, AutoModelForCausalLM, TextStreamer, env } from "@huggingface/transformers";
+import { getNotesModel, tooLongMessage } from "../lib/notes-models.js";
 
 env.allowLocalModels = false;
-const llmOptions = {
-    'qwen3-0.6b': { model_id: "onnx-community/Qwen3-0.6B-ONNX" },
-    'smollm2-1.7b': { model_id: "HuggingFaceTB/SmolLM2-1.7B-Instruct"}
-};
-const stopping_criteria = new InterruptableStoppingCriteria();
-let past_key_values_cache = null;
-
-async function checkWebGPU() {
-  try {
-    if (!navigator.gpu) {
-      throw new Error("WebGPU is not supported by this browser. Use openai model in the setting");
-    }
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter) {
-      throw new Error("WebGPU is not supported (no adapter found)");
-    }
-    self.postMessage({
-      status: "webgpu_check_success",
-      data: "WebGPU is available.",
-    });
-  } catch (e) {
-    self.postMessage({
-      status: "error",
-      type: "webgpu_check_error",
-      data: e.toString(),
-    });
-  }
-}
 
 const systemPrompt = "You are a helpful meeting summarization assistant. Provide a concise summary based on the provided transcript.";
 
@@ -60,64 +27,35 @@ Here is the transcript:
   return userMsg;
 }
 
-/**
- * This class uses the Singleton pattern to enable lazy-loading of the pipeline
- */
+async function assertWebGPU() {
+  const adapter = typeof navigator !== "undefined" && navigator.gpu ? await navigator.gpu.requestAdapter() : null;
+  if (!adapter) throw new Error("WebGPU is not supported by this browser. Local model disabled.");
+}
+
+// Tokenizer and model load separately so a too-long meeting never downloads the model.
 class SummarizationPipeline {
   static tokenizer = null;
   static model = null;
-  static currentModelId = '';
+  static tokenizerRepo = "";
+  static modelRepo = "";
 
-  static async getInstance(progress_callback = null, model_id) {
-    // Check for WebGPU availability before attempting to load the local model
-    let dtype = "q4f16";
-    if (typeof navigator !== 'undefined' && navigator.gpu) {
-      try {
-        const adapter = await navigator.gpu.requestAdapter();
-        if (!adapter) {
-          const errorMsg = "WebGPU is not supported (no adapter found). Local model disabled.";
-          self.postMessage({ status: "error", type: "webgpu_unavailable", data: errorMsg });
-          throw new Error(errorMsg);
-        }
-        if (!adapter.features.has("shader-f16")) dtype = "q4"; // q4f16 needs f16 shaders; without them ORT fails (e.g. on Gather)
-      } catch (e) {
-        const errorMsg = `Error requesting WebGPU adapter: ${e.message}. Local model disabled.`;
-        self.postMessage({ status: "error", type: "webgpu_unavailable", data: errorMsg });
-        throw new Error(errorMsg);
-      }
-    } else {
-      const errorMsg = "WebGPU is not supported by this browser. Local model disabled.";
-      self.postMessage({ status: "error", type: "webgpu_unavailable", data: errorMsg });
-      throw new Error(errorMsg);
+  static async getTokenizer(repo, progress_callback) {
+    if (this.tokenizerRepo !== repo) {
+      this.tokenizer = await AutoTokenizer.from_pretrained(repo, { progress_callback });
+      this.tokenizerRepo = repo;
     }
+    return this.tokenizer;
+  }
 
-    // Proceed with loading tokenizer and model if WebGPU check passed
-    if (!this.tokenizer || this.currentModelId !== model_id) {
-      this.tokenizer = await AutoTokenizer.from_pretrained(model_id, {
-        progress_callback,
-      });
-    }
-
-    if (this.model && this.currentModelId !== model_id) {
-      await this.model.dispose();
+  static async getModel(repo, progress_callback) {
+    if (this.modelRepo !== repo) {
+      await this.model?.dispose();
       this.model = null;
+      this.modelRepo = "";
+      this.model = await AutoModelForCausalLM.from_pretrained(repo, { dtype: "q4f16", device: "webgpu", progress_callback });
+      this.modelRepo = repo;
     }
-
-    if (!this.model) {
-      this.model = await AutoModelForCausalLM.from_pretrained(model_id, {
-        dtype,
-        device: "webgpu", // This will now only be attempted if WebGPU is available
-        progress_callback,
-      });
-
-      await this.model.generate({ ...this.tokenizer("x"), max_new_tokens: 1 }); // Compile shaders
-      past_key_values_cache = null;
-    }
-
-    this.currentModelId = model_id;
-
-    // Wait for both promises to resolve
-    return [this.tokenizer, this.model];
+    return this.model;
   }
 }
 
@@ -224,217 +162,57 @@ async function generateSummaryOpenAI({ transcriptionText, meetingTitle, settings
   }
 }
 
-async function generateSummaryLocalQwen({ transcriptionText, meetingTitle }) {
+async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) {
   try {
-    const model_id = llmOptions['qwen3-0.6b'].model_id;
-
-    const [tokenizer, model] = await SummarizationPipeline.getInstance((progress) => {
-      self.postMessage(progress); // Forward progress events
-    }, model_id);
+    await assertWebGPU();
+    const progress = (p) => self.postMessage(p);
+    const tokenizer = await SummarizationPipeline.getTokenizer(entry.repo, progress);
 
     const messages = [
       { role: "system", content: systemPrompt },
       { role: "user", content: getUserMessage(meetingTitle, transcriptionText) }
     ];
-
     const inputs = tokenizer.apply_chat_template(messages, {
       add_generation_prompt: true,
       return_dict: true,
+      enable_thinking: false, // forwarded to the chat template; ignored by templates without it
     });
 
-    // Always encode <think> tokens
-    const [START_THINKING_TOKEN_ID, END_THINKING_TOKEN_ID] = tokenizer.encode(
-      "<think></think>",
-      { add_special_tokens: false },
-    );
-
-    let state = "thinking"; // 'thinking' or 'answering'
-
-    const token_callback_function = (tokens) => {
-      // Always check for think tokens
-      switch (Number(tokens[0])) {
-        case START_THINKING_TOKEN_ID:
-          state = "thinking";
-          break;
-        case END_THINKING_TOKEN_ID:
-          state = "answering";
-          break;
-      }
-    };
-
-    const callback_function = (output) => {
-      let dataToSend = {
-        status: "update",
-        output: "",
-        state
-      };
-
-      const regex = /<\/think>/;
-      // Always apply thinking mode logic for streaming
-      if (state === "answering" && !regex.test(output)) {
-        dataToSend.output = output; // Send raw output during answering state
-      }
-      // If state is "thinking", output remains empty. App.js shows status based on state.
-      self.postMessage(dataToSend);
-    };
-
-    const streamer = new TextStreamer(tokenizer, {
-      skip_prompt: true,
-      skip_special_tokens: true,
-      callback_function,
-      token_callback_function,
-    });
-
-    const generationConfig = {
-      ...inputs,
-      past_key_values: past_key_values_cache,
-      do_sample: false,
-      top_k: 20, // Always use thinking mode parameters
-      temperature: 0.7, // Always use thinking mode parameters
-      max_new_tokens: 16384, // Always use thinking mode parameters
-      streamer,
-      stopping_criteria,
-      return_dict_in_generate: true,
-    };
-    
-    self.postMessage({ status: "summarizing_started" });
-    self.postMessage({
-      status: "update",
-      output: "",
-      state: 'thinking'
-    });
-
-    const { past_key_values, sequences } = await model.generate(generationConfig);
-    past_key_values_cache = past_key_values;
-
-    self.postMessage({
-      status: "summarizing_complete"
-    });
-
-  } catch (e) {
-    self.postMessage({
-      status: "error",
-      type: "summarization_error",
-      data: e.toString(),
-    });
-  }
-}
-
-async function generateSummaryLocalSmollm2({ transcriptionText, meetingTitle }) {
-  try {
-    const model_id = llmOptions['smollm2-1.7b'].model_id;
-    const [tokenizer, model] = await SummarizationPipeline.getInstance((progress) => {
-      self.postMessage(progress); // Forward progress events
-    }, model_id);
-
-    const messages = [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: getUserMessage(meetingTitle, transcriptionText) }
-    ];
-
-    const inputs = tokenizer.apply_chat_template(messages, {
-      add_generation_prompt: true,
-      return_dict: true,
-    });
-
-    // Inform the UI
-    self.postMessage({
-      status: "update",
-      output: "",
-      state: 'thinking'
-    });
-
-    const callback_function = (output) => {
-      self.postMessage({
-        status: "update",
-        output,
-        state: 'answering'
-      });
-    };
-
-    const streamer = new TextStreamer(tokenizer, {
-      skip_prompt: true,
-      skip_special_tokens: true,
-      callback_function,
-      token_callback_function: () => {},
-    });
-
-    const generationConfig = {
-      ...inputs,
-      past_key_values: past_key_values_cache,
-      do_sample: false,
-      max_new_tokens: 4092,
-      streamer,
-      stopping_criteria,
-      return_dict_in_generate: true,
-    };
-
-    self.postMessage({ status: "summarizing_started" });
-    
-    const { past_key_values, sequences } = await model.generate(generationConfig);
-    past_key_values_cache = past_key_values;
-
-    self.postMessage({
-      status: "summarizing_complete"
-    });
-  } catch (e) {
-    self.postMessage({
-      status: "error",
-      type: "summarization_error",
-      data: e.toString(),
-    });
-  }
-}
-
-async function generateSummary({ transcriptionText, meetingTitle, settings }) { // Added settings
-  if (settings && settings.llm && settings.llm.type === 'openai') {
-    await generateSummaryOpenAI({ transcriptionText, meetingTitle, settings });
-    return;
-  }
-
-  if (settings && settings.llm && settings.llm.type === 'local') {
-    switch (settings.llm.localModel) {
-      case 'qwen3-0.6b':
-        await generateSummaryLocalQwen({ transcriptionText, meetingTitle });
-        break;
-      case 'smollm2-1.7b':
-      default:
-        await generateSummaryLocalSmollm2({ transcriptionText, meetingTitle });
-        break;
+    const tooLong = tooLongMessage(entry, inputs.input_ids.dims.at(-1));
+    if (tooLong) {
+      self.postMessage({ status: "error", type: "summarization_error", data: tooLong });
+      return;
     }
-  } else {
-    await generateSummaryLocalSmollm2({ transcriptionText, meetingTitle });
+
+    const model = await SummarizationPipeline.getModel(entry.repo, progress);
+    await model.generate({ ...tokenizer("x"), max_new_tokens: 1 }); // compile shaders
+
+    self.postMessage({ status: "summarizing_started" });
+    self.postMessage({ status: "update", output: "", state: "thinking" });
+
+    const streamer = new TextStreamer(tokenizer, {
+      skip_prompt: true,
+      skip_special_tokens: true,
+      callback_function: (output) => self.postMessage({ status: "update", output, state: "answering" }),
+    });
+
+    await model.generate({ ...inputs, do_sample: false, max_new_tokens: 2048, streamer });
+    self.postMessage({ status: "summarizing_complete" });
+  } catch (e) {
+    self.postMessage({ status: "error", type: "summarization_error", data: e.toString() });
   }
 }
 
-// Listen for messages from the main thread
+async function generateSummary({ transcriptionText, meetingTitle, settings }) {
+  if (settings?.llm?.type === "openai") {
+    await generateSummaryOpenAI({ transcriptionText, meetingTitle, settings });
+  } else {
+    await generateSummaryLocal({ transcriptionText, meetingTitle, entry: getNotesModel(settings?.llm?.localModel) });
+  }
+}
+
 self.addEventListener("message", async (e) => {
   const { type, data } = e.data;
-
-  switch (type) {
-    case "check_webgpu":
-      checkWebGPU();
-      break;
-
-    case "summarize":
-      stopping_criteria.reset();
-      past_key_values_cache = null; // each summary is a new conversation; a reused cache would truncate the prompt
-      generateSummary(data); 
-      break;
-
-    case "interrupt_summarization":
-      stopping_criteria.interrupt();
-      past_key_values_cache = null;
-      self.postMessage({ status: "summarization_interrupted" });
-      break;
-
-    case "reset_summarization":
-      past_key_values_cache = null;
-      stopping_criteria.reset();
-      self.postMessage({ status: "summarization_reset" });
-      break;
-    default:
-      console.warn("Unknown message type received in summarization worker:", type);
-      break;
-  }
+  if (type === "summarize") generateSummary(data);
+  else console.warn("Unknown message type received in summarization worker:", type);
 });
