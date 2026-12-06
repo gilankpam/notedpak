@@ -165,11 +165,14 @@ async function generateSummaryOpenAI({ transcriptionText, meetingTitle, settings
   }
 }
 
+// only download failures get the "not downloaded yet" wording
+const onLoadFail = (e) => { throw new Error(loadErrorMessage(e, navigator.onLine), { cause: e }); };
+
 async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) {
   try {
     const dtype = await checkWebGPU();
     const progress = (p) => self.postMessage(p);
-    const tokenizer = await SummarizationPipeline.getTokenizer(entry.repo, progress);
+    const tokenizer = await SummarizationPipeline.getTokenizer(entry.repo, progress).catch(onLoadFail);
 
     const messages = [
       { role: "system", content: systemPrompt },
@@ -187,7 +190,7 @@ async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) 
       return;
     }
 
-    const model = await SummarizationPipeline.getModel(entry.repo, dtype, progress);
+    const model = await SummarizationPipeline.getModel(entry.repo, dtype, progress).catch(onLoadFail);
     await model.generate({ ...tokenizer("x"), max_new_tokens: 1 }); // compile shaders
 
     self.postMessage({ status: "summarizing_started" });
@@ -202,7 +205,7 @@ async function generateSummaryLocal({ transcriptionText, meetingTitle, entry }) 
     await model.generate({ ...inputs, do_sample: false, max_new_tokens: 2048, streamer });
     self.postMessage({ status: "summarizing_complete" });
   } catch (e) {
-    self.postMessage({ status: "error", type: "summarization_error", data: navigator.onLine ? e.toString() : loadErrorMessage(e, false) });
+    self.postMessage({ status: "error", type: "summarization_error", data: e.toString() });
   }
 }
 

@@ -182,13 +182,16 @@ async function processAudioQueue() {
   }
 }
 
+// only download failures get the "not downloaded yet" wording
+const onLoadFail = (e) => { throw new Error(loadErrorMessage(e, navigator.onLine), { cause: e }); };
+
 async function load({ modelName, enableDiarization, loadId } = null) {
   modelReady = false;
   const myEpoch = epoch;
   try {
     const [asr] =
       // pipeline() emits its own 'ready'; only ours (after warmup) may tell the app to start sending audio
-      await AutomaticSpeechRecognitionPipeline.loadModel(x => x.status !== 'ready' && self.postMessage(x), modelName)
+      await AutomaticSpeechRecognitionPipeline.loadModel(x => x.status !== 'ready' && self.postMessage(x), modelName).catch(onLoadFail)
 
     // 1 s of silence compiles the WebGPU shaders before real audio arrives
     await asr(new Float32Array(16000), { max_new_tokens: 1 });
@@ -197,7 +200,7 @@ async function load({ modelName, enableDiarization, loadId } = null) {
       useDiarization = enableDiarization;
       grouper = createSpeakerGrouper({ threshold: SPEAKER_THRESHOLD });
       // Load speaker verification
-      const [verificationProcessor, verificationModel] = await SpeakerVerificationPipeline.getInstance(x => self.postMessage(x)); 
+      const [verificationProcessor, verificationModel] = await SpeakerVerificationPipeline.getInstance(x => self.postMessage(x)).catch(onLoadFail); 
       const verificationInputs = await verificationProcessor(new Float32Array(16000 * 1));
       await verificationModel(verificationInputs)
     }
@@ -208,7 +211,7 @@ async function load({ modelName, enableDiarization, loadId } = null) {
       processAudioQueue();
     }
   } catch (error) {
-    self.postMessage({ status: "error", loadId, error: `Model load/warmup failed: ${loadErrorMessage(error, navigator.onLine)}`, stack: error.stack });
+    self.postMessage({ status: "error", loadId, error: `Model load/warmup failed: ${error.message}`, stack: error.stack });
   }
 }
 
